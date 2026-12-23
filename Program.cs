@@ -1,0 +1,187 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Threading;
+using System.Windows;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace DeskFolder
+{
+    static class Program
+    {
+        internal static readonly string Pipe = "DeskFolder." + Environment.UserName;
+
+        // 任务栏图标每点一次都会启动一个新进程。后台已经在跑的话，这里只传一句话就退出，不加载界面，所以很快。
+        [STAThread]
+        static void Main(string[] args)
+        {
+            int tick = Environment.TickCount;
+            Native.GetCursorPos(out var p);
+            string msg = string.Join("\n", new[] { tick.ToString(), p.X.ToString(), p.Y.ToString() }.Concat(args));
+            using (var m = new Mutex(true, "Local\\" + Pipe, out bool first))
+            {
+                if (!first) { Send(msg); return; }
+                RunApp(msg);
+                GC.KeepAlive(m);
+            }
+            if (args.Length == 0 || args[0] != "--quit") Relaunch(); // 单实例锁已经放开，才能启动新版
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void Relaunch() { if (Updater.Restart) System.Diagnostics.Process.Start(Updater.ExePath, "--updated"); }
+
+        static void Send(string msg)
+        {
+            try
+            {
+                Native.AllowSetForegroundWindow(-1);
+                using (var c = new NamedPipeClientStream(".", Pipe, PipeDirection.Out))
+                {
+                    c.Connect(5000);
+                    var b = Encoding.UTF8.GetBytes(msg); c.Write(b, 0, b.Length);
+                }
+            }
+            catch { }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void RunApp(string msg)
+        {
+            try { new App().Start(msg); }
+            catch (Exception e) { App.Log(e); if (App.Up) return; /* 已经正常跑过，这是退出时的小问题，不打扰 */ MessageBox.Show("启动失败：" + e.Message + "\n详情记在 data\\error.log 里。", "桌面管理软件"); }
+        }
+    }
+
+    class App : Application
+    {
+        public static Store Store;
+        public static bool Dark, Up;
+        PopupWindow _popup; SettingsWindow _settings; Tray _tray;
+        readonly List<FileSystemWatcher> _watch = new List<FileSystemWatcher>();
+        DispatcherTimer _sync;
+
+        public static new App Current => (App)Application.Current;
+
+        public static void Log(Exception e)
+        {
+            try { Directory.CreateDirectory(Store.Data); File.AppendAllText(Path.Combine(Store.Data, "error.log"), DateTime.Now.ToString("s") + " " + e + "\r\n"); } catch { }
+        }
+
+        public void Start(string msg)
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            DispatcherUnhandledException += (s, e) => { Log(e.Exception); e.Handled = true; };
+            using (var s = typeof(App).Assembly.GetManifestResourceStream("Theme.xaml")) Resources.MergedDictionaries.Add((ResourceDictionary)XamlReader.Load(s));
+            ApplyTheme();
+            Store = Store.Load();
+            Store.SyncDesktop(); if (Store.FirstRun) Store.Save();
+            Store.WriteTaskbarLinks();
+            _popup = new PopupWindow();
+            Updater.Clean(); _tray = new Tray(); Exit += (s, e) => { Running.Set(false); Hotkey.Close(); _tray.Dispose(); };
+            new Thread(Listen) { IsBackground = true }.Start();
+            WatchDesktop();
+            Hotkey.Pressed += _popup.ToggleSearch; if (!Hotkey.Set(Store.HotkeyText)) Log(new Exception("快捷键 " + Store.HotkeyText + " 被别的软件占用"));
+            Running.Changed += _popup.RunningChanged;
+            Dispatcher.BeginInvoke(new Action(() => { Up = true; Handle(msg); _popup.Preload(); Running.Set(Store.Tuck); }), DispatcherPriority.Background);
+            Run();
+        }
+
+        void Listen()
+        {
+            while (true)
+                try
+                {
+                    using (var p = new NamedPipeServerStream(Program.Pipe, PipeDirection.In))
+                    {
+                        p.WaitForConnection();
+                        using (var r = new StreamReader(p, Encoding.UTF8)) { var m = r.ReadToEnd(); Dispatcher.BeginInvoke(new Action(() => Handle(m))); }
+                    }
+                }
+                catch (Exception e) { Log(e); Thread.Sleep(300); }
+        }
+
+        void Handle(string msg)
+        {
+            var a = msg.Split('\n');
+            if (a.Length < 3) return;
+            int tick = int.Parse(a[0]); var pt = new POINT { X = int.Parse(a[1]), Y = int.Parse(a[2]) };
+            var args = a.Skip(3).ToList();
+            if (args.Contains("--background")) return;
+            if (args.Contains("--quit")) { Shutdown(); return; }
+            int k = args.IndexOf("--open");
+            var cat = k >= 0 && k + 1 < args.Count ? Store.Find(args[k + 1]) : null;
+            if (cat == null) { ShowSettings(); return; }
+            // 把文件拖到「任务栏图标」文件夹里的快捷方式上 = 加进这个分类
+            bool added = false;
+            foreach (var f in args.Skip(k + 2).Where(f => File.Exists(f) || Directory.Exists(f))) { Store.Add(cat, f, false); added = true; }
+            if (added) Store.Save();
+            _popup.Toggle(cat, pt, tick, added);
+        }
+
+        public void OpenCategory(Category c, POINT at) => _popup.Toggle(c, at, Environment.TickCount, true);
+
+        public void Preview(Window beside, bool replay) => _popup.Preview(beside, replay);
+        public bool SetTuck(bool on) { Store.Tuck = on; Store.Save(); Running.Set(on); return true; }
+
+        bool _fixing;
+        /// 修系统的白图标。要重启任务栏，先说清楚再动手
+        public async void FixIcons()
+        {
+            if (_fixing || MessageBox.Show("任务栏或桌面上有图标变成白纸，是 Windows 的图标缓存坏了。\n\n点「确定」会清掉缓存、重启任务栏：\n· 屏幕会闪一下，几秒后恢复\n· 开着的文件夹窗口会关掉，其他软件不受影响\n· 正在复制文件的话，等复制完再来", "修复白图标", MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK) return;
+            _fixing = true; bool hidden = Native.DesktopIconsVisible == false;
+            try
+            {
+                int left = await System.Threading.Tasks.Task.Run(() => Repair.Run()); await System.Threading.Tasks.Task.Delay(2000);
+                if (hidden && Native.DesktopIconsVisible == true) Native.ShowDesktopIcons(false);
+                Running.Reconnect(); MessageBox.Show(left == 0 ? "图标缓存已经清干净，系统正在重新生成。" : "有 " + left + " 个缓存文件被别的程序占着，没删掉。如果还有白图标，重启电脑后再修一次。", "修复白图标");
+            }
+            catch (Exception e) { Log(e); MessageBox.Show("没修成。\n" + e.Message, "修复白图标"); }
+            finally { _fixing = false; }
+        }
+
+        public void SettingsChanged() => _settings?.FillIcons();
+        public void Changed() { _popup.Refresh(); SettingsChanged(); }
+
+        public void ShowSettings()
+        {
+            _popup.HideNow();
+            if (_settings == null) { _settings = new SettingsWindow(); _settings.Closed += (s, e) => _settings = null; }
+            else _settings.FillIcons();
+            _settings.Show(); _settings.Activate();
+        }
+
+        void WatchDesktop()
+        {
+            _sync = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+            _sync.Tick += (s, e) => { _sync.Stop(); if (Store.SyncDesktop()) Changed(); };
+            foreach (var d in Store.Desktops)
+                try
+                {
+                    var w = new FileSystemWatcher(d) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName };
+                    FileSystemEventHandler h = (s, e) => Dispatcher.BeginInvoke(new Action(() => { _sync.Stop(); _sync.Start(); }));
+                    w.Created += h; w.Deleted += h; w.Renamed += (s, e) => h(s, e);
+                    w.EnableRaisingEvents = true; _watch.Add(w);
+                }
+                catch (Exception e) { Log(e); }
+        }
+
+        static readonly string Personalize = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+        public void ApplyTheme()
+        {
+            // 跟任务栏的深浅走
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(Personalize)) Dark = !(k?.GetValue("SystemUsesLightTheme") is int v) || v == 0;
+            void B(string n, string dark, string light) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(Dark ? dark : light)); b.Freeze(); Resources[n] = b; }
+            B("Text", "#FFFFFF", "#1B1B1F"); B("Sub", "#B8BCC6", "#5A5E68"); B("Hover", "#24FFFFFF", "#16000000"); B("Line", "#30FFFFFF", "#26000000");
+            B("Field", "#1CFFFFFF", "#12000000"); B("Menu", "#2A2C33", "#FAFAFC"); B("Page", "#1F2126", "#F6F7F9");
+            var a = SystemParameters.WindowGlassColor; a.A = 255; double lum = .299 * a.R + .587 * a.G + .114 * a.B; if (lum > 165 || lum < 35) a = Color.FromRgb(0x2F, 0x6F, 0xEB); /* 太浅或太深时，白字会看不清 */ var ab = new SolidColorBrush(a); ab.Freeze(); Resources["Accent"] = ab;
+            SolidColorBrush T(byte al) { var c = a; c.A = al; var x = new SolidColorBrush(c); x.Freeze(); return x; }
+            Resources["Pick"] = T(0x59); Resources["PickLine"] = T(0xE0);
+        }
+    }
+}
