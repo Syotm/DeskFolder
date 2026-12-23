@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Linq;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
@@ -21,41 +22,98 @@ namespace DeskFolder
         public SettingsWindow()
         {
             App.Current.ApplyTheme(); Ui.Base(this); Ui.DarkTitle(this);
-            Title = L.AppName; Width = 520; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.CanMinimize; WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Title = L.AppName; Width = 530; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.CanMinimize; WindowStartupLocation = WindowStartupLocation.CenterScreen;
             SetResourceReference(BackgroundProperty, "Page");
             Icon = Ui.Ico(System.IO.Path.Combine(Store.IconDir, "app.ico"), 32);
 
-            var p = new StackPanel { Margin = new Thickness(28, 24, 28, 24) };
-            p.Children.Add(Ui.Text(T("分类", "Categories"), 20, "Text", true)); var lead = Ui.Text(T("点图标可以换图案、改名、设自动归类、调顺序或删除。", "Click an icon to restyle, rename, set auto-sort rules, reorder or delete it."), 13, "Sub"); lead.Margin = new Thickness(0, 4, 0, 0); p.Children.Add(lead);
             FillIcons();
-            p.Children.Add(_icons);
-            var how = Ui.Text(T("放上任务栏：打开图标文件夹，右键图标，选「固定到任务栏」（没有就先点「显示更多选项」）。\n改了图标或名字，任务栏没跟着变的话，取消固定再固定一次。", "To put one on the taskbar: open the icon folder, right-click an icon and choose \"Pin to taskbar\" (try \"Show more options\" first if it's missing).\nIf a new icon or name doesn't show up there, unpin it and pin it again."), 13, "Sub"); how.LineHeight = 21; p.Children.Add(how);
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 22) };
-            row.Children.Add(Ui.Button(T("打开图标文件夹", "Open icon folder"), () => Process.Start("explorer.exe", "\"" + Store.TaskbarDir + "\""), true));
-            var back = Ui.Button(T("找回移除的项目…", "Restore removed…"), () => CatOps.Restore(this), true); back.Margin = new Thickness(8, 0, 0, 0); row.Children.Add(back);
-            var fix = Ui.Button(T("修复白图标…", "Fix blank icons…"), App.Current.FixIcons, true); fix.ToolTip = T("任务栏或桌面上有图标变成白纸时用", "For when icons on the taskbar or desktop turn into blank pages"); fix.Margin = new Thickness(8, 0, 0, 0); row.Children.Add(fix);
-            p.Children.Add(row);
+            string[] names = { T("分类", "Categories"), T("外观", "Look"), T("操作", "Behavior"), T("维护", "Upkeep") }; Func<UIElement>[] make = { CatsPage, LookPage, UsePage, KeepPage };
+            var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(22, 16, 22, 4) }; var body = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Height = Math.Min(500, SystemParameters.WorkArea.Height - 190) };
+            void Go(int n) { Tab = n; for (int k = 0; k < tabs.Children.Count; k++) { var b = (Button)tabs.Children[k]; if (k == n) b.SetResourceReference(BackgroundProperty, "Hover"); else b.Background = Brushes.Transparent; ((TextBlock)b.Content).FontWeight = k == n ? FontWeights.SemiBold : FontWeights.Normal; } body.Content = _pages[n] = _pages[n] ?? new Border { Padding = new Thickness(28, 10, 28, 8), Child = make[n]() }; body.ScrollToTop(); }
+            for (int k = 0; k < names.Length; k++) { int n = k; var b = Ui.Button(Ui.Text(names[k], 14), () => Go(n)); b.Padding = new Thickness(14, 7, 14, 7); b.Margin = new Thickness(0, 0, 4, 0); tabs.Children.Add(b); }
 
-            var line = new Border { Height = 1, Margin = new Thickness(0, 0, 0, 8) }; line.SetResourceReference(BackgroundProperty, "Line"); p.Children.Add(line);
-            var vis = Native.DesktopIconsVisible;
-            p.Children.Add(Row(T("隐藏桌面图标", "Hide desktop icons"), T("两块屏幕只留壁纸。文件原地不动，随时能切回来。", "Only the wallpaper stays. Your files don't move."), vis == false, on => { Native.ShowDesktopIcons(!on); return Native.DesktopIconsVisible == !on; }, vis != null));
-            _tuck = (CheckBox)Row(T("运行中的软件收进文件夹", "Keep running apps in folders"), T("任务栏只留文件夹。用 Alt + Tab 切换，或双击带横条的图标。", "Switch with Alt + Tab, or double-click an icon with a bar."), App.Store.Tuck, App.Current.SetTuck, true); p.Children.Add(_tuck);
-            p.Children.Add(Row(T("开机自动启动", "Start with Windows"), T("点图标时立刻弹出。不开的话，每次开机后第一次点会稍慢。", "Folders open instantly. When off, the first click after startup is slower."), AutoStart, on => { AutoStart = on; return AutoStart == on; }, true));
-
-            p.Children.Add(ClearRow());
-            p.Children.Add(AnimRow());
-            p.Children.Add(SpeedRow());
-            p.Children.Add(HotkeyRow());
-            p.Children.Add(LangRow());
-
-            var foot = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
+            var foot = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
             var quit = Ui.Button(T("退出软件", "Quit"), App.Current.Shutdown, true); quit.Margin = new Thickness(0, 0, 8, 0); foot.Children.Add(quit); foot.Children.Add(Ui.Button(T("完成", "Done"), Close, true));
-            var ver = Ui.Text(T("版本 ", "Version ") + Ver, 12, "Sub"); ver.VerticalAlignment = VerticalAlignment.Center;
+            var ver = Ui.Text(T("版本 ", "Version ") + Online.Short(Online.Now), 12, "Sub"); ver.VerticalAlignment = VerticalAlignment.Center;
             _new.SetResourceReference(BackgroundProperty, "Accent"); _new.Foreground = Brushes.White; _new.Margin = new Thickness(12, 0, 0, 0);
-            // 屏幕矮、缩放大时放不下：中间滚动，底下这排按钮始终看得见
-            var bottom = new Grid { Margin = new Thickness(28, 0, 28, 24), Children = { new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 0), Children = { ver, _new } }, foot } }; DockPanel.SetDock(bottom, Dock.Bottom);
-            p.Margin = new Thickness(28, 24, 28, 0); MaxHeight = SystemParameters.WorkArea.Height - 12;
-            Content = new DockPanel { Children = { bottom, new ScrollViewer { Content = p, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false } } };
+            var bottom = new Grid { Margin = new Thickness(28, 0, 28, 20), Children = { new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0), Children = { ver, _new } }, foot } }; DockPanel.SetDock(bottom, Dock.Bottom); DockPanel.SetDock(tabs, Dock.Top);
+            Content = new DockPanel { Children = { tabs, bottom, body } }; Go(Tab);
+        }
+
+        static int Tab; readonly UIElement[] _pages = new UIElement[4]; // 换语言会重开窗口，记住停在哪一页
+
+        static StackPanel Page(params UIElement[] l) { var p = new StackPanel(); foreach (var x in l) p.Children.Add(x); return p; }
+        static UIElement Line() { var b = new Border { Height = 1, Margin = new Thickness(0, 10, 0, 6) }; b.SetResourceReference(BackgroundProperty, "Line"); return b; }
+        static StackPanel Buttons(params Button[] l) { var p = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 6) }; foreach (var b in l) { b.Margin = new Thickness(0, 0, 8, 0); p.Children.Add(b); } return p; }
+        /// 左边标题和说明，右边一个控件
+        static DockPanel Side(string title, UIElement sub, FrameworkElement right) { right.VerticalAlignment = VerticalAlignment.Center; right.Margin = new Thickness(16, 0, 0, 0); DockPanel.SetDock(right, Dock.Right); return new DockPanel { Margin = new Thickness(0, 10, 0, 6), Children = { right, new StackPanel { Children = { Ui.Text(title, 14), sub } } } }; }
+
+        UIElement CatsPage()
+        {
+            var lead = Ui.Text(T("点图标可以换图案、改名、设自动归类、调顺序或删除。", "Click an icon to restyle, rename, set auto-sort rules, reorder or delete it."), 13, "Sub");
+            var how = Ui.Text(T("放上任务栏：打开图标文件夹，右键图标，选「固定到任务栏」（没有就先点「显示更多选项」）。", "To put one on the taskbar: open the icon folder, right-click an icon and choose \"Pin to taskbar\" (try \"Show more options\" first if it's missing)."), 13, "Sub"); how.LineHeight = 21;
+            return Page(lead, _icons, how, Buttons(Ui.Button(T("打开图标文件夹", "Open icon folder"), () => Process.Start("explorer.exe", "\"" + Store.TaskbarDir + "\""), true), Ui.Button(T("找回移除的项目…", "Restore removed…"), () => CatOps.Restore(this), true)));
+        }
+
+        UIElement LookPage()
+        {
+            var cards = new WrapPanel { Margin = new Thickness(-4, 8, -8, 4) };
+            void Fill()
+            {
+                cards.Children.Clear();
+                foreach (var st in Glyph.Styles)
+                {
+                    var pics = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+                    foreach (var c in App.Store.Cats.Where(c => c.Look != "file").Take(3)) { var img = new Image { Source = Glyph.Render(Glyph.LookOf(c), c.Name, 72, st[0]), Width = 34, Height = 34, Margin = new Thickness(3, 0, 3, 0) }; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality); pics.Children.Add(img); }
+                    var t = Ui.Text(st[L.En ? 2 : 1], 12, st[0] == App.Store.Style ? "Text" : "Sub", st[0] == App.Store.Style); t.HorizontalAlignment = HorizontalAlignment.Center; t.Margin = new Thickness(0, 6, 0, 0);
+                    var b = Ui.Button(new StackPanel { Children = { pics, t } }, () => { if (App.Store.Style == st[0]) return; Mouse.OverrideCursor = Cursors.Wait; try { App.Store.SetStyle(st[0]); App.Current.Changed(); Fill(); } finally { Mouse.OverrideCursor = null; } });
+                    b.Width = 148; b.Padding = new Thickness(4, 12, 4, 9); b.Margin = new Thickness(4); if (st[0] == App.Store.Style) { b.SetResourceReference(BackgroundProperty, "Pick"); b.SetResourceReference(BorderBrushProperty, "PickLine"); } else b.SetResourceReference(BackgroundProperty, "Field");
+                    System.Windows.Automation.AutomationProperties.SetName(b, T("图标风格 ", "Icon style ") + st[L.En ? 2 : 1]); cards.Children.Add(b);
+                }
+            }
+            Fill(); return Page(Ui.Text(T("分类图标的风格", "Category icon style"), 14), Ui.Text(T("一换全换，任务栏上固定的也会跟着变。", "Changes every category at once, including pinned ones."), 12, "Sub"), cards, Line(), SizeRow(), ClearRow(), AnimRow(), SpeedRow());
+        }
+
+        UIElement SizeRow()
+        {
+            var p = new StackPanel { Orientation = Orientation.Horizontal }; var all = new[] { new[] { "s", T("小", "S") }, new[] { "m", T("中", "M") }, new[] { "l", T("大", "L") } };
+            void Mark() { for (int k = 0; k < 3; k++) ((Button)p.Children[k]).SetResourceReference(BackgroundProperty, all[k][0] == App.Store.Size ? "Pick" : "Field"); }
+            foreach (var x in all) { var b = Ui.Button(x[1], () => { App.Store.Size = x[0]; App.Store.Save(); Mark(); App.Current.PreviewSize(this); }, true); b.MinWidth = 44; b.Margin = new Thickness(p.Children.Count == 0 ? 0 : 4, 0, 0, 0); p.Children.Add(b); }
+            Mark(); return Side(T("图标大小", "Icon size"), Ui.Text(T("分类窗口里软件图标的大小。", "Size of app icons in the category window."), 12, "Sub"), p);
+        }
+
+        UIElement UsePage()
+        {
+            var vis = Native.DesktopIconsVisible;
+            _tuck = (CheckBox)Row(T("运行中的软件收进文件夹", "Keep running apps in folders"), T("任务栏只留文件夹。用 Alt + Tab 切换，或双击带横条的图标。", "Switch with Alt + Tab, or double-click an icon with a bar."), App.Store.Tuck, App.Current.SetTuck, true);
+            string keys = T("Ctrl + Alt + 1 打开第一个分类，2 打开第二个，一直到 9。", "Ctrl + Alt + 1 opens the first category, 2 the second, up to 9."); var note = Ui.Text(keys, 12, "Sub");
+            var num = (CheckBox)Row(T("分类快捷键", "Category shortcuts"), note, App.Store.Keys, on => { App.Store.Keys = on; App.Store.Save(); string bad = Hotkey.Numbers(on); note.Text = bad == "" ? keys : T("数字 " + bad + " 被别的软件占用了，其余的可以用。", "Another app is using " + bad + ". The rest work."); return true; }, true);
+            return Page(Row(T("隐藏桌面图标", "Hide desktop icons"), T("桌面只留壁纸。文件原地不动，随时能切回来。", "Only the wallpaper stays. Your files don't move."), vis == false, on => { Native.ShowDesktopIcons(!on); return Native.DesktopIconsVisible == !on; }, vis != null), _tuck,
+                Row(T("开机自动启动", "Start with Windows"), T("点图标时立刻弹出。不开的话，每次开机后第一次点会稍慢。", "Folders open instantly. When off, the first click after startup is slower."), AutoStart, on => { AutoStart = on; return AutoStart == on; }, true), Line(), HotkeyRow(), num, LangRow());
+        }
+
+        UIElement KeepPage()
+        {
+            string idle = T("每天看一次 GitHub 发布页，不上传任何东西。", "Looks at the GitHub release page once a day. Nothing is uploaded."); var note = Ui.Text(idle, 12, "Sub");
+            var auto = Row(T("自动检查更新", "Check for updates"), note, App.Store.Check, on => { App.Store.Check = on; App.Store.Save(); return true; }, true);
+            Button now = null; now = Ui.Button(T("现在检查", "Check now"), async () => { now.IsEnabled = false; note.Text = T("正在检查…", "Checking…"); int n = await Online.Check(); now.IsEnabled = true; note.Text = n == 1 ? T("有新版 " + Online.NewVersion + "，点左下角的蓝色按钮更新。", "Version " + Online.NewVersion + " is out. Click the blue button below.") : n == 0 ? T("已经是最新版。", "You're up to date.") : n == -1 ? T("看不到发布页，仓库可能不是公开的。", "Can't see the release page. The repository may not be public.") : T("连不上 GitHub，检查一下网络。", "Couldn't reach GitHub. Check your connection."); FillIcons(); }, true);
+            var b1 = Ui.Text(T("分类、规则、图标和设置存成一个文件，换电脑时导入。", "Saves categories, rules, icons and settings to one file."), 12, "Sub"); var b2 = Ui.Text(T("任务栏或桌面上有图标变成白纸时用。", "For when taskbar or desktop icons turn into blank pages."), 12, "Sub"); var b3 = Ui.Text(T("分类怎么来的、怎么固定到任务栏。", "How categories work and how to pin them."), 12, "Sub");
+            var two = new StackPanel { Orientation = Orientation.Horizontal, Children = { Ui.Button(T("备份…", "Back up…"), SaveBackup, true), Ui.Button(T("恢复…", "Restore…"), LoadBackup, true) } }; ((Button)two.Children[1]).Margin = new Thickness(6, 0, 0, 0);
+            return Page(auto, Buttons(now, Ui.Button(T("打开 GitHub 页面", "Open GitHub page"), () => Process.Start(new ProcessStartInfo(Online.Page) { UseShellExecute = true }), true)), Line(), Side(T("备份和恢复", "Backup"), b1, two), Side(T("修复白图标", "Fix blank icons"), b2, Ui.Button(T("修复…", "Fix…"), App.Current.FixIcons, true)), Side(T("使用引导", "Quick guide"), b3, Ui.Button(T("再看一遍", "Show again"), App.Current.ShowGuide, true)));
+        }
+
+        void SaveBackup()
+        {
+            var d = new Microsoft.Win32.SaveFileDialog { Title = T("备份到", "Back up to"), FileName = "DeskFolder " + DateTime.Now.ToString("yyyy-MM-dd") + Backup.Ext, Filter = T("DeskFolder 备份", "DeskFolder backup") + "|*" + Backup.Ext, InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) };
+            if (d.ShowDialog(this) != true) return;
+            try { Backup.Save(d.FileName); MessageBox.Show(this, T("备份好了。\n", "Backup saved.\n") + d.FileName, L.AppName); } catch (Exception e) { App.Log(e); MessageBox.Show(this, T("备份没成功。\n", "The backup didn't work.\n") + e.Message, L.AppName); }
+        }
+        void LoadBackup()
+        {
+            var d = new Microsoft.Win32.OpenFileDialog { Title = T("选一个备份", "Choose a backup"), Filter = T("DeskFolder 备份", "DeskFolder backup") + "|*" + Backup.Ext }; if (d.ShowDialog(this) != true) return;
+            if (MessageBox.Show(this, T("恢复后，现在的分类和设置会被备份里的替换掉，软件会重启。\n现在这份会留在 data.old 文件夹里，以防万一。", "Your current categories and settings will be replaced by the ones in the backup, and the app will restart.\nThe current ones are kept in the data.old folder, just in case."), L.AppName, MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+            try { if (!Backup.Stage(d.FileName)) { MessageBox.Show(this, T("这个文件不是能用的备份，什么都没改。", "That file isn't a usable backup. Nothing was changed."), L.AppName); return; } Updater.Restart = true; App.Current.Shutdown(); }
+            catch (Exception e) { App.Log(e); MessageBox.Show(this, e.Message, L.AppName); }
         }
 
         public void FillIcons()
@@ -109,8 +167,6 @@ namespace DeskFolder
             return new DockPanel { Margin = new Thickness(0, 10, 0, 6), Children = { b, new StackPanel { Children = { Ui.Text(T("弹出动画", "Animation"), 14), sub } } } };
         }
 
-        static string Ver { get { var v = typeof(App).Assembly.GetName().Version; return v.ToString(v.Build > 0 ? 3 : 2); } }
-
         // 两种语言都写上，看不懂当前语言也找得到
         UIElement LangRow()
         {
@@ -147,14 +203,15 @@ namespace DeskFolder
             return new DockPanel { Margin = new Thickness(0, 10, 0, 6), Children = { b, new StackPanel { Children = { Ui.Text(T("快捷键搜索", "Search shortcut"), 14), sub } } } };
         }
 
-        static UIElement Row(string title, string sub, bool on, Func<bool, bool> set, bool enabled)
+        internal static UIElement Row(string title, string sub, bool on, Func<bool, bool> set, bool enabled) => Row(title, Ui.Text(sub, 12, "Sub"), on, set, enabled);
+        static UIElement Row(string title, TextBlock sub, bool on, Func<bool, bool> set, bool enabled)
         {
-            var c = new CheckBox { Style = Ui.S("Switch"), IsChecked = on, IsEnabled = enabled, Margin = new Thickness(0, 10, 0, 6), Content = new StackPanel { Children = { Ui.Text(title, 14), Ui.Text(sub, 12, "Sub") } } };
+            var c = new CheckBox { Style = Ui.S("Switch"), IsChecked = on, IsEnabled = enabled, Margin = new Thickness(0, 10, 0, 6), Content = new StackPanel { Children = { Ui.Text(title, 14), sub } } };
             c.Click += (s, e) => { bool want = c.IsChecked == true; try { if (!set(want)) c.IsChecked = !want; } catch (Exception x) { App.Log(x); c.IsChecked = !want; } };
             return c;
         }
 
-        static bool AutoStart
+        internal static bool AutoStart
         {
             get { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey)) return k?.GetValue("DeskFolder") != null; }
             set

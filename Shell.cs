@@ -28,6 +28,31 @@ namespace DeskFolder
             return n.Trim();
         }
 
+        /// 不是磁盘上的文件：商店应用（shell:…）和启动组（set:…）
+        public static bool Virtual(string p) => p != null && (p.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) || p.StartsWith("set:", StringComparison.Ordinal));
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern void SHChangeNotify(int ev, uint flags, string a, IntPtr b);
+        /// 已经固定在任务栏上的分类图标，跟着换成新图标。系统把固定的快捷方式另存了一份，只改我们自己的那些，而且只改图标这一项
+        public static void Repin(string exe, System.Collections.Generic.Dictionary<string, string> icons)
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"); if (!Directory.Exists(dir)) return;
+            foreach (var f in Directory.GetFiles(dir, "*.lnk"))
+                try
+                {
+                    var o = new ShellLinkObj();
+                    try
+                    {
+                        ((IPersistFile)o).Load(f, 2); var l = (IShellLinkW)o; var sb = new StringBuilder(2048);
+                        l.GetPath(sb, sb.Capacity, IntPtr.Zero, 4); if (!string.Equals(sb.ToString(), exe, StringComparison.OrdinalIgnoreCase)) continue;
+                        sb.Clear(); l.GetArguments(sb, sb.Capacity); var a = sb.ToString().Split(' '); if (a.Length < 2 || a[0] != "--open" || !icons.TryGetValue(a[1], out var ico)) continue;
+                        sb.Clear(); l.GetIconLocation(sb, sb.Capacity, out _); if (string.Equals(sb.ToString(), ico, StringComparison.OrdinalIgnoreCase)) continue;
+                        l.SetIconLocation(ico, 0); ((IPersistFile)o).Save(f, true); SHChangeNotify(0x2000, 0x1005, f, IntPtr.Zero);
+                    }
+                    finally { Marshal.FinalReleaseComObject(o); }
+                }
+                catch (Exception e) { App.Log(e); }
+        }
+
         /// 快捷方式真正指向的东西：.lnk 的目标路径，或 .url 的网址
         public static string Target(string p)
         {

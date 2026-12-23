@@ -16,6 +16,8 @@ namespace DeskFolder
         public string Icon;      // 自己换的图标（png），空=用原来的
         public int Uses;         // 打开过几次，「常用」按它排
         public Run Live;         // 正在运行时，对应的软件和窗口；不存档
+        public List<string> Set; // 启动组：一次打开的那些东西的路径；普通软件为空
+        public bool Found;       // 搜索时从开始菜单里找到的
         public bool Guest;       // 没有快捷方式、只因为正在运行才显示的
         public string IconKey => Icon ?? Path;
         public string Key;       // 搜索用：小写名字 + 拼音首字母
@@ -43,6 +45,10 @@ namespace DeskFolder
         public int Solid = 60;          // 毛玻璃浓度，0 = 完全透明，100 = 不透
         public string Anim = "bubble";  // 弹出动画，见 Stage.Styles
         public int Speed = 100;         // 动画速度，百分比
+        public string Style = "folder"; // 分类图标的风格，见 Glyph.Styles
+        public string Size = "m";       // 分类窗口里图标的大小：s m l
+        public bool Keys;               // Ctrl+Alt+1…9 打开对应的分类
+        public bool Check = true;       // 自动检查更新
         public bool Tuck;               // 运行中的软件收进文件夹，任务栏不留它们的按钮
 
         public static string[] Desktops => new[] {
@@ -82,7 +88,7 @@ namespace DeskFolder
                 var cat = new Category { Id = (string)c.Attribute("id"), Name = (string)c.Attribute("name"), Icon = (string)c.Attribute("icon"), Look = (string)c.Attribute("look") };
                 foreach (var i in c.Elements("item"))
                 {
-                    var it = new Item { Name = (string)i.Attribute("name"), Path = Abs((string)i.Attribute("path")), Source = (string)i.Attribute("source"), Icon = i.Attribute("icon") == null ? null : Abs((string)i.Attribute("icon")), Uses = (int?)i.Attribute("uses") ?? 0 };
+                    var it = new Item { Name = (string)i.Attribute("name"), Path = Abs((string)i.Attribute("path")), Source = (string)i.Attribute("source"), Icon = i.Attribute("icon") == null ? null : Abs((string)i.Attribute("icon")), Uses = (int?)i.Attribute("uses") ?? 0, Set = i.Element("open") == null ? null : i.Elements("open").Select(x => Abs((string)x.Attribute("path"))).ToList() };
                     if (it.Icon != null && !File.Exists(it.Icon)) it.Icon = null;
                     it.Index(); cat.Items.Add(it);
                 }
@@ -90,21 +96,22 @@ namespace DeskFolder
             }
             L.Code = (string)d.Root.Attribute("lang") ?? "zh"; HotkeyText = (string)d.Root.Attribute("hotkey") ?? Hotkey.Default; int? old = (int?)d.Root.Attribute("glass"); /* 旧版存的是反过来的透明度 */ Solid = Math.Max(0, Math.Min(100, (int?)d.Root.Attribute("solid") ?? (old == null ? 60 : 100 - old.Value)));
             Anim = (string)d.Root.Attribute("anim"); if (!Stage.Styles.Any(s => s[0] == Anim)) Anim = "bubble";
-            Speed = Math.Max(50, Math.Min(200, (int?)d.Root.Attribute("speed") ?? 100)); Tuck = (string)d.Root.Attribute("tuck") == "1";
+            Speed = Math.Max(50, Math.Min(200, (int?)d.Root.Attribute("speed") ?? 100)); Tuck = (string)d.Root.Attribute("tuck") == "1"; Keys = (string)d.Root.Attribute("keys") == "1"; Check = (string)d.Root.Attribute("check") != "0";
+            Style = (string)d.Root.Attribute("style"); if (!Glyph.Styles.Any(s => s[0] == Style)) Style = "folder"; Size = (string)d.Root.Attribute("size"); if (Size != "s" && Size != "l") Size = "m";
             if (Cats.Count == 0) throw new InvalidDataException("config.xml 里没有分类");
             foreach (var r in d.Root.Elements("rule")) Rules.Add(new Rule { To = (string)r.Attribute("to"), Name = Split((string)r.Attribute("name")), Target = Split((string)r.Attribute("target")) });
             foreach (var g in d.Root.Elements("ignore")) Ignored.Add(g.Value);
         }
 
         // 软件自己的副本存相对路径，整个文件夹搬家也不会断
-        static string Abs(string p) => System.IO.Path.IsPathRooted(p) ? p : System.IO.Path.Combine(Data, p);
+        static string Abs(string p) => Shell.Virtual(p) ? p : System.IO.Path.IsPathRooted(p) ? p : System.IO.Path.Combine(Data, p);
         static string Rel(string p) => p.StartsWith(Data + "\\", StringComparison.OrdinalIgnoreCase) ? p.Substring(Data.Length + 1) : p;
 
         public void Save()
         {
-            var d = new XDocument(new XElement("deskfolder", new XAttribute("lang", L.Code), new XAttribute("hotkey", HotkeyText), new XAttribute("solid", Solid), new XAttribute("anim", Anim), new XAttribute("speed", Speed), Tuck ? new XAttribute("tuck", "1") : null,
+            var d = new XDocument(new XElement("deskfolder", new XAttribute("lang", L.Code), new XAttribute("hotkey", HotkeyText), new XAttribute("solid", Solid), new XAttribute("anim", Anim), new XAttribute("speed", Speed), Tuck ? new XAttribute("tuck", "1") : null, Keys ? new XAttribute("keys", "1") : null, Check ? null : new XAttribute("check", "0"), new XAttribute("style", Style), new XAttribute("size", Size),
                 Cats.Select(c => new XElement("category", new XAttribute("id", c.Id), new XAttribute("name", c.Name), new XAttribute("icon", c.Icon), c.Look == null ? null : new XAttribute("look", c.Look),
-                    c.Items.Select(i => new XElement("item", new XAttribute("name", i.Name), new XAttribute("path", Rel(i.Path)), i.Source == null ? null : new XAttribute("source", i.Source), i.Icon == null ? null : new XAttribute("icon", Rel(i.Icon)), i.Uses == 0 ? null : new XAttribute("uses", i.Uses))))),
+                    c.Items.Select(i => new XElement("item", new XAttribute("name", i.Name), new XAttribute("path", Rel(i.Path)), i.Source == null ? null : new XAttribute("source", i.Source), i.Icon == null ? null : new XAttribute("icon", Rel(i.Icon)), i.Uses == 0 ? null : new XAttribute("uses", i.Uses), i.Set?.Select(x => new XElement("open", new XAttribute("path", Rel(x)))))))),
                 new XComment(" 自动归类规则：从上往下匹配。name 对名字，target 对快捷方式指向的路径或网址 "),
                 Rules.Select(r => new XElement("rule", new XAttribute("to", r.To), new XAttribute("name", string.Join(",", r.Name)), new XAttribute("target", string.Join(",", r.Target)))),
                 Ignored.Select(g => new XElement("ignore", g))));
@@ -211,6 +218,7 @@ namespace DeskFolder
 
         public Item Add(Category c, string p, bool fromDesktop)
         {
+            if (Shell.Virtual(p)) { if (c.Items.Any(i => i.Path == p)) return null; var v = new Item { Name = p, Path = p }; c.Items.Add(v); v.Index(); return v; } // 商店应用、启动组：没有文件，直接记地址
             string open = p;
             if (Shell.IsShortcut(p))
             {
@@ -238,20 +246,42 @@ namespace DeskFolder
         {
             string exe = System.Reflection.Assembly.GetExecutingAssembly().Location;
             bool fresh = false;
-            foreach (var n in new[] { "app.ico" }.Concat(Cats.Where(c => c.Look == null).Select(c => c.Icon))) fresh |= Unpack(n);
+            fresh |= Unpack("app.ico"); foreach (var c in Cats) if (!File.Exists(IconPath(c)) && c.Look != "file") { Draw(c); Save(); fresh = true; }
             foreach (var c in Cats)
             {
                 string ico = IconPath(c);
                 try { Shell.CreateLink(System.IO.Path.Combine(TaskbarDir, c.Name + ".lnk"), exe, "--open " + c.Id, ico, c.Name, "DeskFolder." + c.Id); }
                 catch (Exception e) { App.Log(e); }
             }
-            if (fresh) Native.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero); // 图标换了，让系统刷新图标缓存
+            Shell.Repin(exe, Cats.ToDictionary(c => c.Id, IconPath)); if (fresh) Native.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero); // 图标换了，让系统刷新图标缓存
+            Sweep();
         }
 
         public void SetIcon(Category c, string look, System.Windows.Media.Imaging.BitmapSource picture)
         {
-            Glyph.WriteIco(IconPath(c), n => picture != null ? Glyph.Fit(picture, n) : Glyph.Render(look, c.Name, n));
-            c.Look = picture != null ? "file" : look; Save(); Native.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
+            c.Look = picture != null ? "file" : look; Draw(c, picture); Save(); WriteTaskbarLinks(); Native.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        /// 换图标风格：除了用自己图片的，全部重画
+        public void SetStyle(string style)
+        {
+            Style = style; foreach (var c in Cats) if (c.Look != "file") Draw(c); Save(); WriteTaskbarLinks(); Native.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        // 每次画都换一个新文件名。系统按文件名缓存图标，名字不变就一直显示旧的
+        void Draw(Category c, System.Windows.Media.Imaging.BitmapSource picture = null)
+        {
+            string file = c.Id + "-" + DateTime.Now.ToString("yyMMddHHmmssfff") + ".ico", to = System.IO.Path.Combine(IconDir, file);
+            byte[] own = null; if (picture == null && c.Look == null && Style == "folder") using (var r = typeof(Store).Assembly.GetManifestResourceStream(c.Id + ".ico")) if (r != null) { var m = new MemoryStream(); r.CopyTo(m); own = m.ToArray(); }
+            if (own != null) File.WriteAllBytes(to, own); else { string look = Glyph.LookOf(c); Glyph.WriteIco(to, n => picture != null ? Glyph.Fit(picture, n) : Glyph.Render(look, c.Name, n)); }
+            c.Icon = file;
+        }
+
+        /// 没有分类在用的旧图标文件，清掉
+        void Sweep()
+        {
+            var use = new HashSet<string>(Cats.Select(c => c.Icon).Concat(new[] { "app.ico" }), StringComparer.OrdinalIgnoreCase);
+            foreach (var f in Directory.GetFiles(IconDir, "*.ico")) if (!use.Contains(System.IO.Path.GetFileName(f)) && File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddMinutes(-10)) try { File.Delete(f); } catch { }
         }
 
         /// 给单个软件换图标。picture 为空 = 恢复原来的

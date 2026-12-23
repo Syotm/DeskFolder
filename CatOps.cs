@@ -80,6 +80,28 @@ namespace DeskFolder
             St.Save(); App.Current.Changed();
         }
 
+        // ---- 启动组 ----
+        /// set 为空 = 新建；pick 是新建时预先勾上的
+        public static bool EditSet(Window owner, Category to, Item set, List<Item> pick)
+        {
+            var w = Dialog(owner, set == null ? T("新建启动组", "New launch set") : T("编辑启动组", "Edit launch set"), 440); bool ok = false; if (to == null || !St.Cats.Contains(to)) to = St.Fallback;
+            var on = new HashSet<string>(set?.Set ?? pick?.Where(i => i.Set == null).Select(i => i.Path) ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+            var name = new TextBox { Style = Ui.S("Input"), Padding = new Thickness(8, 7, 8, 7), Text = set?.Name ?? "" }; var tip = Ui.Text(T("起个名字，比如「上班」。双击它，下面勾上的会一起打开。", "Give it a name, like \"Work day\". Double-clicking it opens everything ticked below."), 12.5, "Sub"); tip.LineHeight = 19; tip.Margin = new Thickness(0, 0, 0, 10);
+            var list = new StackPanel(); var boxes = new List<CheckBox>();
+            foreach (var c in St.Cats)
+            {
+                var l = c.Items.Where(i => i.Set == null).ToList(); if (l.Count == 0) continue; var h = Ui.Text(c.Name, 12, "Sub"); h.Margin = new Thickness(0, 10, 0, 2); list.Children.Add(h);
+                foreach (var i in l) { var t = Ui.Text(i.Name, 13); t.TextWrapping = TextWrapping.NoWrap; t.TextTrimming = TextTrimming.CharacterEllipsis; var b = new CheckBox { Style = Ui.S("Tick"), Content = t, Tag = i.Path, IsChecked = on.Contains(i.Path) }; boxes.Add(b); list.Children.Add(b); }
+            }
+            var scroll = new ScrollViewer { Height = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = list, Margin = new Thickness(0, 6, 0, 0) };
+            var row = Buttons(w, T("保存", "Save"), () => { if (name.Text.Trim() == "") { name.Focus(); return; } if (boxes.All(b => b.IsChecked != true)) return; ok = true; w.Close(); });
+            w.Content = new StackPanel { Margin = new Thickness(20), Children = { tip, name, scroll, row } }; w.Loaded += (s, e) => { w.Activate(); name.Focus(); name.SelectAll(); boxes.FirstOrDefault(b => b.IsChecked == true)?.BringIntoView(); }; w.ShowDialog(); if (!ok) return false;
+            bool fresh = set == null; if (fresh) { set = St.Add(to, "set:" + DateTime.Now.ToString("yyMMddHHmmssfff"), false); }
+            set.Name = name.Text.Trim(); set.Set = boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToList(); set.Index();
+            if (fresh) { string look = Glyph.Suggest(set.Name); St.SetItemIcon(set, new System.Windows.Media.Imaging.CroppedBitmap(Glyph.Render(look, set.Name, 304, "tile"), new Int32Rect(24, 24, 256, 256))); /* 切掉留白，和别的软件图标一样大 */ } else St.Save();
+            App.Current.Changed(); return true;
+        }
+
         // ---- 找回移除的 ----
         public static void Restore(Window owner)
         {

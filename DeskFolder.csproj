@@ -9,7 +9,7 @@
     <AssemblyName>DeskFolder</AssemblyName>
     <RootNamespace>DeskFolder</RootNamespace>
     <AssemblyTitle>桌面管理软件</AssemblyTitle>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>icons/app.ico</ApplicationIcon>
     <DebugType>none</DebugType>
@@ -21,6 +21,9 @@
     <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
     <Page Remove="Theme.xaml" />
     <EmbeddedResource Include="Theme.xaml" LogicalName="Theme.xaml" />
     <EmbeddedResource Include="glyphs.txt" LogicalName="glyphs.txt" />

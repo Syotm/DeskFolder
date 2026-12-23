@@ -15,22 +15,34 @@ namespace DeskFolder
         [DllImport("user32.dll", SetLastError = true)] static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint vk);
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
         static bool _on, _hooked;
-        public static event Action Pressed;
+        public static event Action Pressed; public static event Action<int> Numbered; const int First = 0x4450; static readonly bool[] _num = new bool[9];
 
         public static bool Set(string s)
         {
-            if (!_hooked) // 快捷键消息直接发到界面线程，不需要另建隐藏窗口
-            {
-                ComponentDispatcher.ThreadPreprocessMessage += (ref MSG m, ref bool done) => { if (m.message == 0x0312 && m.wParam.ToInt32() == Id) { done = true; Pressed?.Invoke(); } };
-                _hooked = true;
-            }
+            Hook();
             if (_on) { UnregisterHotKey(IntPtr.Zero, Id); _on = false; }
             if (string.IsNullOrEmpty(s)) return true;
             if (!Parse(s, out var m, out var k)) return false;
             return _on = RegisterHotKey(IntPtr.Zero, Id, (uint)m | 0x4000, (uint)KeyInterop.VirtualKeyFromKey(k)); // 0x4000：按住不连发
         }
 
-        public static void Close() { if (_on) UnregisterHotKey(IntPtr.Zero, Id); _on = false; }
+        /// Ctrl+Alt+1…9 开关。返回被别的软件占着的那几个数字
+        public static string Numbers(bool on)
+        {
+            Hook(); string bad = ""; for (int i = 0; i < 9; i++) { if (_num[i]) { UnregisterHotKey(IntPtr.Zero, First + i); _num[i] = false; } if (on && !(_num[i] = RegisterHotKey(IntPtr.Zero, First + i, 0x4003, (uint)(0x31 + i)))) bad += (bad == "" ? "" : " ") + (i + 1); }
+            return bad;
+        }
+
+        static void Hook()
+        {
+            if (!_hooked) // 快捷键消息直接发到界面线程，不需要另建隐藏窗口
+            {
+                ComponentDispatcher.ThreadPreprocessMessage += (ref MSG m, ref bool done) => { if (m.message == 0x0312 && m.wParam.ToInt32() == Id) { done = true; Pressed?.Invoke(); } else if (m.message == 0x0312 && m.wParam.ToInt32() is int n && n >= First && n < First + 9) { done = true; Numbered?.Invoke(n - First); } };
+                _hooked = true;
+            }
+        }
+
+        public static void Close() { if (_on) UnregisterHotKey(IntPtr.Zero, Id); _on = false; Numbers(false); }
 
         public static string Text(ModifierKeys m, Key k)
         {

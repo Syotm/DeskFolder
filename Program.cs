@@ -80,7 +80,7 @@ namespace DeskFolder
             DispatcherUnhandledException += (s, e) => { Log(e.Exception); e.Handled = true; };
             using (var s = typeof(App).Assembly.GetManifestResourceStream("Theme.xaml")) Resources.MergedDictionaries.Add((ResourceDictionary)XamlReader.Load(s));
             ApplyTheme();
-            Store = Store.Load();
+            Backup.Swap(); Store = Store.Load();
             Store.SyncDesktop(); if (Store.FirstRun) Store.Save();
             Store.WriteTaskbarLinks();
             _popup = new PopupWindow();
@@ -88,7 +88,9 @@ namespace DeskFolder
             new Thread(Listen) { IsBackground = true }.Start();
             WatchDesktop();
             Hotkey.Pressed += _popup.ToggleSearch; if (!Hotkey.Set(Store.HotkeyText)) Log(new Exception("快捷键 " + Store.HotkeyText + " 被别的软件占用"));
-            Running.Changed += _popup.RunningChanged;
+            Running.Changed += _popup.RunningChanged; Running.UnreadChanged += () => { _tray.News(); _popup.RunningChanged(); Beacon.Update(); };
+            Hotkey.Numbered += n => { if (n < Store.Cats.Count) _popup.Toggle(Store.Cats[n], BarSpot(), Environment.TickCount, false); }; Hotkey.Numbers(Store.Keys);
+            var look = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) }; look.Tick += async (s, e) => { look.Interval = TimeSpan.FromHours(24); if (Store.Check && await Online.Check() == 1) SettingsChanged(); }; look.Start();
             _popup.Relabel();
             Dispatcher.BeginInvoke(new Action(() => { Up = true; Handle(msg); _popup.Preload(); Running.Set(Store.Tuck); }), DispatcherPriority.Background);
             Run();
@@ -118,13 +120,19 @@ namespace DeskFolder
             if (args.Contains("--quit")) { Shutdown(); return; }
             int k = args.IndexOf("--open");
             var cat = k >= 0 && k + 1 < args.Count ? Store.Find(args[k + 1]) : null;
-            if (cat == null) { ShowSettings(); return; }
+            if (cat == null) { if (Store.FirstRun) { Store.FirstRun = false; ShowGuide(); } else ShowSettings(); return; }
             // 把文件拖到「任务栏图标」文件夹里的快捷方式上 = 加进这个分类
             bool added = false;
             foreach (var f in args.Skip(k + 2).Where(f => File.Exists(f) || Directory.Exists(f))) { Store.Add(cat, f, false); added = true; }
             if (added) Store.Save();
             _popup.Toggle(cat, pt, tick, added);
         }
+
+        /// 用键盘打开分类时没有点哪个图标，就从鼠标那块屏幕的任务栏中间冒出来
+        static POINT BarSpot() { Native.GetCursorPos(out var p); var m = new MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(MONITORINFO)) }; Native.GetMonitorInfo(Native.MonitorFromPoint(p, 2), ref m); return new POINT { X = (m.rcMonitor.Left + m.rcMonitor.Right) / 2, Y = m.rcMonitor.Bottom - 24 }; }
+        public void StartSet(Item i) => _popup.StartSet(i);
+        GuideWindow _guide;
+        public void ShowGuide() { if (_guide == null) { _guide = new GuideWindow(); _guide.Closed += (s, e) => _guide = null; } _guide.Show(); _guide.Activate(); }
 
         public void OpenCategory(Category c, POINT at) => _popup.Toggle(c, at, Environment.TickCount, true);
 
@@ -153,6 +161,7 @@ namespace DeskFolder
             finally { _fixing = false; }
         }
 
+        public void PreviewSize(Window beside) => _popup.PreviewSize(beside);
         public void SettingsChanged() => _settings?.FillIcons();
         public void Changed() { _popup.Refresh(); SettingsChanged(); }
 

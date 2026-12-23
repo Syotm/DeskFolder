@@ -14,12 +14,16 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using static DeskFolder.L;
+using Ellipse_ = System.Windows.Shapes.Ellipse;
 
 namespace DeskFolder
 {
     class PopupWindow : Window
     {
-        const double Tile = 100, Pad = 14;
+        const double Pad = 14;
+        // 图标大小三档：图标、格子宽、格子高
+        static double[] Dim => App.Store.Size == "s" ? new[] { 34.0, 84, 92 } : App.Store.Size == "l" ? new[] { 58.0, 122, 130 } : new[] { 44.0, 100, 108 };
+        static double Art => Dim[0]; static double Tile => Dim[1]; static double High => Dim[2];
         readonly ListBox _list; readonly TextBox _search; readonly TextBlock _title, _hint, _empty; readonly Border _root; readonly Button _pin, _new, _more;
         readonly Stage _stage; readonly DockPanel _head; bool _shown; RECT _panel;
         static readonly ConcurrentDictionary<string, IconArt> Icons = new ConcurrentDictionary<string, IconArt>(StringComparer.OrdinalIgnoreCase);
@@ -94,9 +98,10 @@ namespace DeskFolder
         /// 后台先把窗口和所有图标备好，第一次点开也不用等
         public void Preload()
         {
-            var h = new WindowInteropHelper(this).EnsureHandle(); uint made = Native.RegisterWindowMessage("TaskbarCreated");
-            HwndSource.FromHwnd(h).AddHook((IntPtr w, int msg, IntPtr a, IntPtr b, ref bool done) => { if (msg == (int)made) Dispatcher.BeginInvoke(new Action(Running.Reconnect), DispatcherPriority.Background); return IntPtr.Zero; });
+            var h = new WindowInteropHelper(this).EnsureHandle(); uint made = Native.RegisterWindowMessage("TaskbarCreated"), shell = Native.RegisterWindowMessage("SHELLHOOK"); Running.Listen(h);
+            HwndSource.FromHwnd(h).AddHook((IntPtr w, int msg, IntPtr a, IntPtr b, ref bool done) => { if (msg == (int)made) Dispatcher.BeginInvoke(new Action(Running.Reconnect), DispatcherPriority.Background); else if (msg == (int)shell && (a.ToInt64() & 0xFFFF) == 0x8006) Dispatcher.BeginInvoke(new Action(() => Running.Flash(b)), DispatcherPriority.Background); return IntPtr.Zero; }); // 0x8006：有窗口在闪
             foreach (var i in App.Store.Cats.SelectMany(c => c.Items)) if (!Icons.ContainsKey(i.IconKey)) _jobs.Add(Tuple.Create(i.IconKey, (Image)null));
+            Apps.Refresh();
         }
 
         void LoadIcons()
@@ -125,7 +130,7 @@ namespace DeskFolder
             App.Current.ApplyTheme();
             Vanish(); // 正在收起、或者开着别的分类：先撤掉，才能抓到干净的背景
             Running.Refresh(); if (c == Everywhere) FillTop(); _cat = c; _at = at; _k = ScaleAt(at); _search.Text = ""; Fill(); Tint(); Place(); Grab();
-            _new.Visibility = Updater.Ready ? Visibility.Visible : Visibility.Collapsed; _shown = true; _shownAt = Environment.TickCount; _regrab = false; Animate(true); Show(); Place(); Activate(); Native.SetForegroundWindow(Handle); _search.Focus();
+            Apps.Refresh(); _new.Visibility = Updater.Ready ? Visibility.Visible : Visibility.Collapsed; _shown = true; _shownAt = Environment.TickCount; _regrab = false; Animate(true); Show(); Place(); Activate(); Native.SetForegroundWindow(Handle); _search.Focus();
         }
 
         void Animate(bool open, Action done = null) => _stage.Play(App.Store.Anim, open, done);
@@ -166,6 +171,9 @@ namespace DeskFolder
             _demo.Stop(); _demo.Start();
         }
 
+        /// 换了图标大小：预览窗口重新排一遍，不播动画
+        public void PreviewSize(Window beside) { string a = App.Store.Anim; if (_shown) Vanish(); App.Store.Anim = "none"; try { Preview(beside, false); } finally { App.Store.Anim = a; } }
+
         public void HideNow()
         {
             if (!_shown) return;
@@ -186,9 +194,10 @@ namespace DeskFolder
             string q = _search.Text.Trim().ToLowerInvariant(); _hint.Visibility = _search.Text == "" ? Visibility.Visible : Visibility.Collapsed;
             IEnumerable<Item> items = _cat.Items.Concat(Running.Guests(_cat));
             if (q != "") items = App.Store.Cats.SelectMany(c => c.Items.Concat(Running.Guests(c))).Where(i => i.Key.Contains(q)).OrderBy(i => i.Key.StartsWith(q, StringComparison.Ordinal) ? 0 : 1).ThenByDescending(i => i.Uses);
+            if (q != "") { var have = new HashSet<string>(App.Store.Cats.SelectMany(c => c.Items.Concat(Running.Guests(c))).Select(i => Running.Plain(i.Name))); items = items.Concat(Apps.Find(q, have)); }
             _tap = false; _list.Items.Clear();
             foreach (var i in items) _list.Items.Add(MakeTile(i));
-            _empty.Text = _list.Items.Count > 0 ? "" : q != "" ? T("没有找到「" + _search.Text.Trim() + "」", "Nothing found for \"" + _search.Text.Trim() + "\"") : _cat == Everywhere ? T("打几个字，搜全部分类", "Type to search every category") : T("这里还是空的\n点右上角 ⋯ 添加应用或文件", "Nothing here yet\nClick ⋯ at the top right to add apps or files");
+            _empty.Text = _list.Items.Count > 0 ? "" : q != "" ? T("没有找到「" + _search.Text.Trim() + "」", "Nothing found for \"" + _search.Text.Trim() + "\"") : _cat == Everywhere ? T("打几个字，搜电脑上所有的软件", "Type to search every app on this PC") : T("这里还是空的\n点右上角 ⋯ 添加应用或文件", "Nothing here yet\nClick ⋯ at the top right to add apps or files");
             if (q != "" && _list.Items.Count > 0) _list.SelectedIndex = 0;
             ShowTitle();
         }
@@ -231,29 +240,30 @@ namespace DeskFolder
         // img.Tag 是图标后面的底板：平时放占位的首字，图标跟背景撞色时改当衬底
         void Dress(Image img, IconArt a)
         {
-            var plate = (Border)img.Tag; bool on = App.Dark ? a.TooDark : a.TooLight; int px = (int)Math.Round((on ? 32 : 44) * _k);
+            var plate = (Border)img.Tag; bool on = App.Dark ? a.TooDark : a.TooLight; int px = (int)Math.Round((on ? Art * .73 : Art) * _k);
             var b = a.At(px, 96 * _k); img.Source = b; img.Width = b.PixelWidth / _k; img.Height = b.PixelHeight / _k; img.HorizontalAlignment = HorizontalAlignment.Center; img.VerticalAlignment = VerticalAlignment.Center;
             if (on)
             {
                 plate.Child = null; plate.Visibility = Visibility.Visible; plate.Background = new SolidColorBrush(App.Dark ? Color.FromArgb(235, 244, 245, 248) : Color.FromArgb(235, 44, 47, 56)); img.Clip = null; return;
             }
-            plate.Visibility = Visibility.Collapsed; img.Clip = a.Square ? new RectangleGeometry(new Rect(0, 0, img.Width, img.Height), 9, 9) : null;
+            plate.Visibility = Visibility.Collapsed; img.Clip = a.Square ? new RectangleGeometry(new Rect(0, 0, img.Width, img.Height), Art * .2, Art * .2) : null;
         }
 
         ListBoxItem MakeTile(Item i)
         {
-            var img = new Image { Width = 44, Height = 44 }; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            var img = new Image { Width = Art, Height = Art }; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
             
-            var t = Ui.Text(i.Name, 12); t.TextAlignment = TextAlignment.Center; t.TextTrimming = TextTrimming.CharacterEllipsis; t.MaxHeight = 33; t.LineHeight = 16; t.LineStackingStrategy = LineStackingStrategy.BlockLineHeight; t.Margin = new Thickness(4, 0, 4, 0); t.Effect = TextHalo;
+            var t = Ui.Text(i.Name, App.Store.Size == "s" ? 11.5 : App.Store.Size == "l" ? 13 : 12); t.TextAlignment = TextAlignment.Center; t.TextTrimming = TextTrimming.CharacterEllipsis; t.MaxHeight = 33; t.LineHeight = 16; t.LineStackingStrategy = LineStackingStrategy.BlockLineHeight; t.Margin = new Thickness(4, 0, 4, 0); t.Effect = TextHalo;
             var tb = new Border { Child = t, Effect = TextHalo, HorizontalAlignment = HorizontalAlignment.Center }; // 描影叠两层，浅色壁纸上才压得住
             t.HorizontalAlignment = HorizontalAlignment.Center;
             // 图标取不到时的占位：名字首字
-            var ph = new Border { Width = 44, Height = 44, CornerRadius = new CornerRadius(10), Child = Ui.Text(i.Name.Trim('《', '「', '【').Substring(0, 1).ToUpperInvariant(), 20, "Sub", true) }; ph.SetResourceReference(Border.BackgroundProperty, "Field");
+            var ph = new Border { Width = Art, Height = Art, CornerRadius = new CornerRadius(Art * .22), Child = Ui.Text(i.Name.Trim('《', '「', '【').Substring(0, 1).ToUpperInvariant(), 20, "Sub", true) }; ph.SetResourceReference(Border.BackgroundProperty, "Field");
             var pt = (TextBlock)ph.Child; pt.HorizontalAlignment = HorizontalAlignment.Center; pt.VerticalAlignment = VerticalAlignment.Center;
-            var pic = new Grid { Width = 44, Height = 44, Margin = new Thickness(0, 10, 0, 6), Children = { ph, img } };
+            var pic = new Grid { Width = Art, Height = Art, Margin = new Thickness(0, 10, 0, 6), Children = { ph, img } };
             if (i.Live != null) { var dot = new Border { Width = 16, Height = 3, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, -5), IsHitTestVisible = false }; dot.SetResourceReference(Border.BackgroundProperty, "Accent"); pic.Children.Add(dot); } // 正在运行
+            if (Running.Unread(i.Live)) { var red = new Ellipse_ { Width = 13, Height = 13, Fill = new SolidColorBrush(Color.FromRgb(255, 69, 58)), Stroke = Brushes.White, StrokeThickness = 1.5, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -4, -4, 0), IsHitTestVisible = false }; pic.Children.Add(red); } // 有新消息
             img.Tag = ph; if (Icons.TryGetValue(i.IconKey, out var b) && b != null) Dress(img, b); else _jobs.Add(Tuple.Create(i.IconKey, img));
-            var li = new ListBoxItem { Content = new StackPanel { Children = { pic, tb }, Background = Brushes.Transparent }, Tag = i, ToolTip = i.Live == null ? i.Name : i.Name + T("\n正在运行，双击切过去", "\nRunning. Double-click to switch to it") };
+            var li = new ListBoxItem { Content = new StackPanel { Children = { pic, tb }, Background = Brushes.Transparent }, Width = Tile - 4, Height = High - 4, Tag = i, ToolTip = i.Set != null ? i.Name + T("\n启动组，双击一起打开 " + i.Set.Count + " 项", "\nLaunch set. Double-click to open " + L.Items(i.Set.Count)) : i.Found ? i.Name + T("\n来自开始菜单，右键可以放进分类", "\nFrom the Start menu. Right-click to add it to a category") : i.Live == null ? i.Name : i.Name + T("\n正在运行，双击切过去", "\nRunning. Double-click to switch to it") };
             System.Windows.Automation.AutomationProperties.SetName(li, i.Live == null ? i.Name : i.Name + T("，正在运行", ", running"));
             li.PreviewMouseRightButtonDown += (s, e) => e.Handled = true;
             li.MouseRightButtonUp += (s, e) => { var m = li.IsSelected && !i.Guest && Picked.Count > 1 ? BatchMenu(Picked) : ItemMenu(i); m.PlacementTarget = li; m.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint; m.IsOpen = true; e.Handled = true; };
@@ -276,7 +286,7 @@ namespace DeskFolder
             double k = 1; try { if (Native.GetDpiForMonitor(mon, 0, out uint dx, out _) == 0) k = dx / 96.0; } catch { }
             var w = mi.rcWork; var m = mi.rcMonitor; int gap = (int)(12 * k);
             bool mid = _cat == Everywhere; int n = _cat.Items.Count + Running.Guests(_cat).Count(), cols = mid ? 5 : Columns(n), rows = mid ? 2 : Math.Max(1, (n + cols - 1) / cols);
-            double dw = cols * Tile + Pad * 2 + 10, dh = Pad * 2 + 40 + 4 + rows * 108, max = Math.Min(w.H / k * .72, Pad * 2 + 44 + 5 * 108);
+            double dw = cols * Tile + Pad * 2 + 10, dh = Pad * 2 + 40 + 4 + rows * High, max = Math.Min(w.H / k * .72, Pad * 2 + 44 + 5 * High);
             int pw = (int)Math.Min(dw * k, w.W - 2 * gap), ph = (int)Math.Min(dh, max) is var q ? (int)(q * k) : 0;
             bool auto = w.W == m.W && w.H == m.H; int bar = auto ? (int)(48 * k) : 0; // 任务栏自动隐藏时给它留出位置
             int x = _at.X - pw / 2, y = w.Bottom - bar - ph - gap;
@@ -316,7 +326,8 @@ namespace DeskFolder
         {
             if (i.Live != null && !admin && !again) { var h = i.Live.Wins.FirstOrDefault(); if (!_pinned) HideNow(); if (Running.Focus(h)) return; }
             if (i.Guest) { Start(i.Path, i.Name, admin); return; }
-            if (!File.Exists(i.Path) && !Directory.Exists(i.Path)) { Say(T("找不到「" + i.Name + "」了，可能被移动或删除。\n", "Can't find \"" + i.Name + "\". It may have been moved or deleted.\n") + i.Path); return; }
+            if (i.Set != null) { StartSet(i); return; }
+            if (!Shell.Virtual(i.Path) && !File.Exists(i.Path) && !Directory.Exists(i.Path)) { Say(T("找不到「" + i.Name + "」了，可能被移动或删除。\n", "Can't find \"" + i.Name + "\". It may have been moved or deleted.\n") + i.Path); return; }
             if (!_pinned) HideNow(); i.Uses++;
             try { App.Store.Save(); } catch (Exception e) { App.Log(e); }
             Start(i.Path, i.Name, admin);
@@ -325,9 +336,18 @@ namespace DeskFolder
         void Start(string path, string name, bool admin)
         {
             if (!_pinned) HideNow();
+            if (Shell.Virtual(path)) { try { Process.Start("explorer.exe", path); } catch (Exception e) { App.Log(e); } return; }
             try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, Verb = admin ? "runas" : "" }); }
             catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223) { } // 用户在系统提示里点了取消
             catch (Exception e) { App.Log(e); Say(T("打不开「" + name + "」。\n", "Couldn't open \"" + name + "\".\n") + e.Message); }
+        }
+
+        /// 启动组：挨个打开，隔一小会儿一个，免得一起抢硬盘。已经开着的跳过
+        public void StartSet(Item set)
+        {
+            if (!_pinned) HideNow(); set.Uses++; try { App.Store.Save(); } catch (Exception e) { App.Log(e); } Running.Refresh();
+            var all = App.Store.Cats.SelectMany(c => c.Items).ToList(); var todo = new Queue<Tuple<string, string>>(set.Set.Select(p => Tuple.Create(p, all.FirstOrDefault(i => string.Equals(i.Path, p, StringComparison.OrdinalIgnoreCase)))).Where(x => x.Item2 != null && x.Item2.Live == null && x.Item2.Set == null).Select(x => Tuple.Create(x.Item1, x.Item2.Name)));
+            var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1) }; t.Tick += (s, e) => { t.Interval = TimeSpan.FromMilliseconds(600); if (todo.Count == 0) { t.Stop(); return; } var x = todo.Dequeue(); if (Shell.Virtual(x.Item1) || File.Exists(x.Item1) || Directory.Exists(x.Item1)) Start(x.Item1, x.Item2, false); }; t.Start();
         }
 
         void Say(string s) { _busy = true; try { MessageBox.Show(s, L.AppName, MessageBoxButton.OK, MessageBoxImage.Information); } finally { _busy = false; } }
@@ -346,12 +366,14 @@ namespace DeskFolder
             }
             if (i.Guest)
             {
-                var keep = M(T("固定到", "Keep in"), null, File.Exists(i.Path)); foreach (var c in App.Store.Cats) keep.Items.Add(M(c.Name, () => { var x = App.Store.Add(c, i.Path, false); if (x != null) { x.Name = i.Name; x.Index(); } App.Store.Save(); Running.Refresh(); App.Current.Changed(); }));
+                if (i.Live == null) m.Items.Add(M(T("打开", "Open"), () => Launch(i, false)));
+                var keep = M(i.Found ? T("放进分类", "Add to category") : T("固定到", "Keep in"), null, File.Exists(i.Path) || Shell.Virtual(i.Path)); foreach (var c in App.Store.Cats) keep.Items.Add(M(c.Name, () => { var x = App.Store.Add(c, i.Path, false); if (x != null) { x.Name = i.Name; x.Index(); } App.Store.Save(); Running.Refresh(); App.Current.Changed(); }));
                 m.Items.Add(keep); return m;
             }
-            var own = Owner_(i); if (i.Live == null) m.Items.Add(M(T("打开", "Open"), () => Launch(i, false)));
+            var own = Owner_(i); if (i.Set != null) { m.Items.Add(M(T("启动这一组", "Start this set"), () => StartSet(i))); m.Items.Add(M(T("编辑成员…", "Edit members…"), () => Busy(() => CatOps.EditSet(this, _cat, i, null)))); }
+            else if (i.Live == null) m.Items.Add(M(T("打开", "Open"), () => Launch(i, false)));
             if (i.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || i.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) m.Items.Add(M(T("以管理员身份运行", "Run as administrator"), () => Launch(i, true)));
-            m.Items.Add(M(T("打开所在位置", "Open file location"), () => { var t = i.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ? Shell.Target(i.Path) : i.Path; if (!File.Exists(t) && !Directory.Exists(t)) t = i.Path; HideNow(); Process.Start("explorer.exe", "/select,\"" + t + "\""); }));
+            if (!Shell.Virtual(i.Path)) m.Items.Add(M(T("打开所在位置", "Open file location"), () => { var t = i.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ? Shell.Target(i.Path) : i.Path; if (!File.Exists(t) && !Directory.Exists(t)) t = i.Path; HideNow(); Process.Start("explorer.exe", "/select,\"" + t + "\""); }));
             m.Items.Add(MoveMenu(new List<Item> { i }, own));
             m.Items.Add(M(T("重命名…", "Rename…"), () => { var n = Busy(() => Ui.Ask(this, T("重命名", "Rename"), i.Name, T("保存", "Save"))); if (n != null) { i.Name = n; i.Index(); App.Store.Save(); App.Current.Changed(); } }));
             m.Items.Add(M(T("更换图标…", "Change icon…"), () => PickIcon(i))); if (i.Icon != null) m.Items.Add(M(T("恢复原来的图标", "Restore original icon"), () => { App.Store.SetItemIcon(i, null); App.Current.Changed(); }));
@@ -374,6 +396,7 @@ namespace DeskFolder
             var m = new ContextMenu { FontFamily = Ui.Font }; var owners = l.Select(Owner_).Distinct().ToList();
             m.Items.Add(M(T("打开这 " + l.Count + " 项", "Open these " + L.Items(l.Count)), () => LaunchAll(l)));
             m.Items.Add(MoveMenu(l, owners.Count == 1 ? owners[0] : null));
+            m.Items.Add(M(T("存成启动组…", "Save as a launch set…"), () => Busy(() => CatOps.EditSet(this, Owner_(l[0]), null, l)), l.Count(x => x.Set == null) > 1));
             m.Items.Add(M(T("从这里移除…", "Remove from here…"), () => RemoveAll(l)));
             m.Items.Add(M(T("取消选择", "Clear selection"), ClearPick));
             return m;
@@ -414,6 +437,7 @@ namespace DeskFolder
                 using (var d = new System.Windows.Forms.FolderBrowserDialog { Description = T("选一个文件夹，放进「" + c.Name + "」", "Pick a folder to add to \"" + c.Name + "\""), ShowNewFolderButton = false })
                     if (Busy(() => d.ShowDialog()) == System.Windows.Forms.DialogResult.OK) { st.Add(c, d.SelectedPath, false); st.Save(); App.Current.Changed(); }
             }));
+            m.Items.Add(M(T("新建启动组…", "New launch set…"), () => Busy(() => CatOps.EditSet(this, c, null, null))));
             m.Items.Add(M(T("多选", "Select multiple"), () => { ClearPick(); _tap = true; ShowTitle(); }));
             m.Items.Add(M(T("按名称排序", "Sort by name"), () => { c.Items.Sort((x, y) => string.Compare(x.Name, y.Name, StringComparison.CurrentCultureIgnoreCase)); st.Save(); App.Current.Changed(); }, c.Items.Count > 1));
             var cat = M(T("管理分类", "Manage category"), null);

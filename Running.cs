@@ -68,7 +68,7 @@ namespace DeskFolder
             {
                 foreach (var h in _hooks) UnhookWinEvent(h); _hooks.Clear(); _again?.Stop();
                 foreach (var h in _hid.Concat(Windows()).Distinct()) if (IsWindow(h)) Bar?.AddTab(h);
-                _hid.Clear(); Apps.Clear(); _guests.Clear(); _sig = ""; foreach (var i in App.Store.Cats.SelectMany(c => c.Items)) i.Live = null; Changed?.Invoke();
+                _hid.Clear(); Apps.Clear(); _guests.Clear(); _sig = ""; _unread.Clear(); UnreadChanged?.Invoke(); foreach (var i in App.Store.Cats.SelectMany(c => c.Items)) i.Live = null; Changed?.Invoke();
             }
         }
 
@@ -82,7 +82,7 @@ namespace DeskFolder
         static void Event(IntPtr hook, uint ev, IntPtr h, int obj, int child, uint thread, uint time)
         {
             if (obj != 0 || child != 0 || h == IntPtr.Zero || !On) return;
-            try { if (!IsApp(h)) return; if (Bar?.DeleteTab(h) == 0) _hid.Add(h); Soon(); } catch (Exception e) { App.Log(e); }
+            try { if (ev == 0x0003) Seen(h); if (!IsApp(h)) return; if (Bar?.DeleteTab(h) == 0) _hid.Add(h); Soon(); } catch (Exception e) { App.Log(e); }
         }
 
         static void Sweep()
@@ -90,7 +90,7 @@ namespace DeskFolder
             try
             {
                 var w = Windows(); foreach (var h in w) if (Bar?.DeleteTab(h) == 0) _hid.Add(h); _hid.RemoveWhere(h => !IsWindow(h));
-                Scan(w); string sig = string.Join(";", Apps.Select(a => a.Exe + a.Wins.Count).OrderBy(x => x)); if (sig != _sig) { _sig = sig; Changed?.Invoke(); }
+                Scan(w); if (_unread.RemoveWhere(e => !Apps.Any(a => string.Equals(a.Exe, e, StringComparison.OrdinalIgnoreCase))) > 0) UnreadChanged?.Invoke(); string sig = string.Join(";", Apps.Select(a => a.Exe + a.Wins.Count).OrderBy(x => x)); if (sig != _sig) { _sig = sig; Changed?.Invoke(); }
             }
             catch (Exception e) { App.Log(e); }
         }
@@ -168,22 +168,42 @@ namespace DeskFolder
                 t = l.Item2; a = l.Item3;
             }
             string exe = Path.GetFileName(r.Exe);
-            if (string.Equals(t, r.Exe, StringComparison.OrdinalIgnoreCase)) return a == "" ? 5 : 4;
+            if (i.Set != null) return 0;
+            if (string.Equals(t, r.Exe, StringComparison.OrdinalIgnoreCase) || string.Equals(t, r.Path, StringComparison.OrdinalIgnoreCase)) return a == "" ? 5 : 4;
             if (a.IndexOf(exe, StringComparison.OrdinalIgnoreCase) >= 0) return 3; // 例：Discord 的快捷方式是 Update.exe --processStart Discord.exe
             if (t.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && string.Equals(Path.GetFileName(t), exe, StringComparison.OrdinalIgnoreCase)) return 3; // 升级换了目录
             string n = Plain(i.Name); return n != "" && (n == Plain(r.Name) || n == Plain(Path.GetFileNameWithoutExtension(exe))) ? 2 : 0;
         }
-        static string Plain(string s) => new string(s.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+        internal static string Plain(string s) => new string(s.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
 
         /// 这个分类里要多显示的运行中软件
         public static IEnumerable<Item> Guests(Category c) => On && _guests.TryGetValue(c, out var l) ? l : Enumerable.Empty<Item>();
         public static IEnumerable<Item> All => !On ? Enumerable.Empty<Item>() : App.Store.Cats.SelectMany(c => c.Items.Where(i => i.Live != null).Concat(Guests(c))).OrderBy(i => Apps.IndexOf(i.Live));
         public static void Forget() { _names.Clear(); _guests.Clear(); Refresh(); } // 换语言后重新取名字
-        public static void Refresh() { if (On) Sweep(); }
+        // ---- 新消息：窗口一闪，系统就会广播一声。任务栏按钮撤掉后看不到闪，改成在这里记下来 ----
+        [DllImport("user32.dll")] static extern bool RegisterShellHookWindow(IntPtr h);
+        static readonly HashSet<string> _unread = new HashSet<string>(StringComparer.OrdinalIgnoreCase); public static event Action UnreadChanged;
+        public static bool Unread(Run r) => r != null && _unread.Contains(r.Exe);
+        public static void Listen(IntPtr h) => RegisterShellHookWindow(h);
+        static string ExeOf(IntPtr h) { GetWindowThreadProcessId(h, out uint pid); return Proc(pid).Item1; }
+        public static void Flash(IntPtr h)
+        {
+            if (!On) return; string e = ExeOf(h); if (e == "" || string.Equals(e, ExeOf(GetForegroundWindow()), StringComparison.OrdinalIgnoreCase)) return; // 正看着的不算
+            if (_unread.Add(e)) { Sweep(); UnreadChanged?.Invoke(); }
+        }
+        static void Seen(IntPtr h) { if (_unread.Count > 0 && _unread.Remove(ExeOf(h))) UnreadChanged?.Invoke(); }
+        /// 有新消息的软件，和它显示在哪个分类
+        public static List<Tuple<Category, Item>> News()
+        {
+            var l = new List<Tuple<Category, Item>>(); if (!On || _unread.Count == 0) return l;
+            foreach (var c in App.Store.Cats) foreach (var i in c.Items.Concat(Guests(c))) if (Unread(i.Live)) l.Add(Tuple.Create(c, i)); return l;
+        }
+
+        public static void Refresh() { if (On) { Seen(GetForegroundWindow()); Sweep(); } }
 
         public static bool Focus(IntPtr h)
         {
-            if (!IsWindow(h)) return false; if (IsIconic(h)) ShowWindowAsync(h, 9); Native.SetForegroundWindow(h);
+            if (!IsWindow(h)) return false; Seen(h); if (IsIconic(h)) ShowWindowAsync(h, 9); Native.SetForegroundWindow(h);
             // 从最小化还原要一点时间，期间焦点可能落回本软件自己的窗口；只在这种情况下再切一次，不抢别人的
             int n = 0; var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) }; t.Tick += (s, e) => { var f = GetForegroundWindow(); GetWindowThreadProcessId(f, out uint pid); if (f != h && (pid == Me || f == IntPtr.Zero)) Native.SetForegroundWindow(h); if (++n >= 3 || !IsWindow(h)) t.Stop(); }; t.Start();
             return true;
