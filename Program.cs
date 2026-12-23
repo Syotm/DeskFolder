@@ -22,6 +22,7 @@ namespace DeskFolder
         [STAThread]
         static void Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "--shell-icon") { Environment.ExitCode = Tweaks.Elevated(args); return; } // 管理员身份的那一份，改完就退
             int tick = Environment.TickCount;
             Native.GetCursorPos(out var p);
             string msg = string.Join("\n", new[] { tick.ToString(), p.X.ToString(), p.Y.ToString() }.Concat(args));
@@ -147,20 +148,27 @@ namespace DeskFolder
 
         bool _fixing;
         /// 修系统的白图标。要重启任务栏，先说清楚再动手
-        public async void FixIcons()
+        public void FixIcons() => RestartBar(T("任务栏或桌面上有图标变成白纸，是 Windows 的图标缓存坏了。\n\n点「确定」会清掉缓存、重启任务栏：\n· 屏幕会闪一下，几秒后恢复\n· 开着的文件夹窗口会关掉，其他软件不受影响\n· TranslucentTB 会先退出，修完自动打开\n· 正在复制文件的话，等复制完再来", "Blank icons on the taskbar or desktop mean Windows' icon cache is damaged.\n\nOK clears the cache and restarts the taskbar:\n· The screen flickers and comes back in a few seconds\n· Open File Explorer windows close; other apps aren't affected\n· TranslucentTB is closed first and reopened afterwards\n· If you're copying files, wait until that finishes"), T("修复白图标", "Fix blank icons"), T("图标缓存已经清干净，系统正在重新生成。", "The icon cache is cleared. Windows is rebuilding it now."));
+
+        /// 去掉箭头、盾牌之后要重启任务栏才看得到。可以先不重启，几项一起改完再来
+        public void ApplyIcons() => RestartBar(T("改好了，重启任务栏后才看得到。现在重启吗？\n\n· 屏幕会闪一下，几秒后恢复\n· 开着的文件夹窗口会关掉，其他软件不受影响\n· TranslucentTB 会先退出，弄完自动打开\n· 正在复制文件的话先点「取消」，下次开机也会生效", "Done. You'll see it after the taskbar restarts. Restart it now?\n\n· The screen flickers and comes back in a few seconds\n· Open File Explorer windows close; other apps aren't affected\n· TranslucentTB is closed first and reopened afterwards\n· If you're copying files, click Cancel. It also takes effect the next time you start the PC"), L.AppName, null);
+
+        async void RestartBar(string ask, string title, string good)
         {
-            if (_fixing || MessageBox.Show(T("任务栏或桌面上有图标变成白纸，是 Windows 的图标缓存坏了。\n\n点「确定」会清掉缓存、重启任务栏：\n· 屏幕会闪一下，几秒后恢复\n· 开着的文件夹窗口会关掉，其他软件不受影响\n· TranslucentTB 会先退出，修完自动打开\n· 正在复制文件的话，等复制完再来", "Blank icons on the taskbar or desktop mean Windows' icon cache is damaged.\n\nOK clears the cache and restarts the taskbar:\n· The screen flickers and comes back in a few seconds\n· Open File Explorer windows close; other apps aren't affected\n· TranslucentTB is closed first and reopened afterwards\n· If you're copying files, wait until that finishes"), T("修复白图标", "Fix blank icons"), MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK) return;
+            if (_fixing || MessageBox.Show(ask, title, MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK) return;
             _fixing = true; bool hidden = Native.DesktopIconsVisible == false;
             try
             {
                 int left = await System.Threading.Tasks.Task.Run(() => Repair.Run()); await System.Threading.Tasks.Task.Delay(2000);
                 if (hidden && Native.DesktopIconsVisible == true) Native.ShowDesktopIcons(false);
-                Running.Reconnect(); MessageBox.Show((left == 0 ? T("图标缓存已经清干净，系统正在重新生成。", "The icon cache is cleared. Windows is rebuilding it now.") : T("有 " + left + " 个缓存文件被别的程序占着，没删掉。如果还有白图标，重启电脑后再修一次。", left + " cache file(s) were in use and couldn't be deleted. If you still see blank icons, restart the PC and try again.")) + (Repair.Lost == "" ? "" : T("\n" + Repair.Lost + " 没能自动打开，请手动开一下。", "\nCouldn't reopen " + Repair.Lost + ". Please start it yourself.")), T("修复白图标", "Fix blank icons"));
+                Running.Reconnect(); if (left == 0 && good == null && Repair.Lost == "") return; MessageBox.Show((left == 0 ? good ?? "" : T("有 " + left + " 个缓存文件被别的程序占着，没删掉。如果还有白图标，重启电脑后再修一次。", left + " cache file(s) were in use and couldn't be deleted. If you still see blank icons, restart the PC and try again.")) + (Repair.Lost == "" ? "" : T("\n" + Repair.Lost + " 没能自动打开，请手动开一下。", "\nCouldn't reopen " + Repair.Lost + ". Please start it yourself.")), T("修复白图标", "Fix blank icons"));
             }
             catch (Exception e) { Log(e); MessageBox.Show(T("没修成。\n", "The repair didn't work.\n") + e.Message, T("修复白图标", "Fix blank icons")); }
             finally { _fixing = false; }
         }
 
+        /// 桌面上的快捷方式刚改过名，分类里跟着认
+        public void Resync() { if (Store.SyncDesktop()) Changed(); }
         public void PreviewSize(Window beside) => _popup.PreviewSize(beside);
         public void SettingsChanged() => _settings?.FillIcons();
         public void Changed() { _popup.Refresh(); SettingsChanged(); }

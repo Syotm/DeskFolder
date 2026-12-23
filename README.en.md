@@ -21,7 +21,7 @@
 
 Desktop icons pile up until you can't see the wallpaper. DeskFolder sorts them into categories, and each category becomes a folder icon on your taskbar. Click one and a pane of frosted glass pops up with the apps inside. Double-click an app to open it, and the window closes itself.
 
-**Your files never move.** DeskFolder only groups things. It doesn't move, rename or delete anything on your desktop.
+**Your files never move.** DeskFolder only groups things. It doesn't move, rename or delete anything on your desktop. (The one exception is dropping the "- Shortcut" suffix, which you turn on yourself and which lists the files and asks first.)
 
 ## Features
 
@@ -38,6 +38,7 @@ Desktop icons pile up until you can't see the wallpaper. DeskFolder sorts them i
 | **Icons** | Six styles, 41 symbols in 28 colors, or any hex code such as `#07C160`. App icons come in three sizes |
 | **Batch tidying** | Drag a box, or use `Ctrl` and `Shift`, to move or remove several items at once. Removed items can be restored |
 | **Hide desktop icons** | One switch leaves only the wallpaper. Switch back anytime |
+| **Windows tweaks** | Hide shortcut arrows, hide the admin shield badge, and drop the "- Shortcut" suffix. Three switches, each one reversible |
 | **Fix blank icons** | When taskbar or desktop icons turn into blank pages, clear Windows' damaged icon cache in one click |
 | **Backup and restore** | Save categories, rules, icons and settings to one file and load it on another PC |
 | **Update check** | Looks at the GitHub release page once a day and shows an update button when there's a new version. You can turn it off |
@@ -97,6 +98,7 @@ dotnet build -c Release -o out
 
 - The glass background is a snapshot taken when the window opens, so an animated wallpaper doesn't keep moving behind it. This doesn't apply at 0% density.
 - "Keep running apps in folders" can only hide buttons of running apps. Apps you pinned to the taskbar yourself stay until you unpin them.
+- Hiding arrows and shields applies to the whole PC, needs administrator permission, and shows after the taskbar restarts. Only the shield picture goes away; apps still ask for permission. If you plan to delete DeskFolder and want them back, turn the switches off first.
 - Unread dots need "Keep running apps in folders" to be on, and the app has to flash its taskbar button for new messages.
 - Pinned icons follow when you change a category icon or style. If one doesn't, unpin it and pin it again.
 

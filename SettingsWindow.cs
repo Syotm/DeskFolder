@@ -27,7 +27,7 @@ namespace DeskFolder
             Icon = Ui.Ico(System.IO.Path.Combine(Store.IconDir, "app.ico"), 32);
 
             FillIcons();
-            string[] names = { T("分类", "Categories"), T("外观", "Look"), T("操作", "Behavior"), T("维护", "Upkeep") }; Func<UIElement>[] make = { CatsPage, LookPage, UsePage, KeepPage };
+            string[] names = { T("分类", "Categories"), T("外观", "Look"), T("操作", "Behavior"), T("Windows 小优化", "Tweaks"), T("维护", "Upkeep") }; Func<UIElement>[] make = { CatsPage, LookPage, UsePage, TweakPage, KeepPage };
             var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(22, 16, 22, 4) }; var body = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false, Height = Math.Min(500, SystemParameters.WorkArea.Height - 190) };
             void Go(int n) { Tab = n; for (int k = 0; k < tabs.Children.Count; k++) { var b = (Button)tabs.Children[k]; if (k == n) b.SetResourceReference(BackgroundProperty, "Hover"); else b.Background = Brushes.Transparent; ((TextBlock)b.Content).FontWeight = k == n ? FontWeights.SemiBold : FontWeights.Normal; } body.Content = _pages[n] = _pages[n] ?? new Border { Padding = new Thickness(28, 10, 28, 8), Child = make[n]() }; body.ScrollToTop(); }
             for (int k = 0; k < names.Length; k++) { int n = k; var b = Ui.Button(Ui.Text(names[k], 14), () => Go(n)); b.Padding = new Thickness(14, 7, 14, 7); b.Margin = new Thickness(0, 0, 4, 0); tabs.Children.Add(b); }
@@ -40,7 +40,7 @@ namespace DeskFolder
             Content = new DockPanel { Children = { tabs, bottom, body } }; Go(Tab);
         }
 
-        static int Tab; readonly UIElement[] _pages = new UIElement[4]; // 换语言会重开窗口，记住停在哪一页
+        static int Tab; readonly UIElement[] _pages = new UIElement[5]; // 换语言会重开窗口，记住停在哪一页
 
         static StackPanel Page(params UIElement[] l) { var p = new StackPanel(); foreach (var x in l) p.Children.Add(x); return p; }
         static UIElement Line() { var b = new Border { Height = 1, Margin = new Thickness(0, 10, 0, 6) }; b.SetResourceReference(BackgroundProperty, "Line"); return b; }
@@ -90,6 +90,25 @@ namespace DeskFolder
             var num = (CheckBox)Row(T("分类快捷键", "Category shortcuts"), note, App.Store.Keys, on => { App.Store.Keys = on; App.Store.Save(); string bad = Hotkey.Numbers(on); note.Text = bad == "" ? keys : T("数字 " + bad + " 被别的软件占用了，其余的可以用。", "Another app is using " + bad + ". The rest work."); return true; }, true);
             return Page(Row(T("隐藏桌面图标", "Hide desktop icons"), T("桌面只留壁纸。文件原地不动，随时能切回来。", "Only the wallpaper stays. Your files don't move."), vis == false, on => { Native.ShowDesktopIcons(!on); return Native.DesktopIconsVisible == !on; }, vis != null), _tuck,
                 Row(T("开机自动启动", "Start with Windows"), T("点图标时立刻弹出。不开的话，每次开机后第一次点会稍慢。", "Folders open instantly. When off, the first click after startup is slower."), AutoStart, on => { AutoStart = on; return AutoStart == on; }, true), Line(), HotkeyRow(), num, LangRow());
+        }
+
+        UIElement TweakPage()
+        {
+            var lead = Ui.Text(T("改的是 Windows 自己的显示，关掉开关就恢复原样。", "These change how Windows itself looks. Switch one off to undo it."), 13, "Sub"); lead.Margin = new Thickness(0, 0, 0, 8);
+            bool other = Tweaks.ArrowGoneAnotherWay;
+            Func<bool, bool> Set(string id) => on => { if (!Tweaks.Hide(id, on)) return false; Dispatcher.BeginInvoke(new Action(App.Current.ApplyIcons)); return true; };
+            return Page(lead,
+                Row(T("去掉快捷方式的小箭头", "Hide shortcut arrows"), other ? T("已经用别的方法去掉了。", "Already removed another way.") : T("图标左下角的箭头。Windows 会问一次管理员权限。", "The arrow at the bottom left of icons. Windows asks for permission once."), other || Tweaks.Hidden(Tweaks.Arrow), Set(Tweaks.Arrow), !other),
+                Row(T("去掉小盾牌", "Hide the shield badge"), T("图标右下角的盾牌。只去掉图案，软件要权限时照样会问你。", "The shield at the bottom right. Apps still ask for permission as usual."), Tweaks.Hidden(Tweaks.Shield), Set(Tweaks.Shield), true),
+                Row(T("去掉「- 快捷方式」后缀", "Drop the \"- Shortcut\" suffix"), T("新建的快捷方式只用原名。桌面上已有的，打开时会问你要不要一起改。", "New shortcuts keep the plain name. You can rename existing ones too."), Tweaks.Plain, on => { Tweaks.Plain = on; if (on) Dispatcher.BeginInvoke(new Action(CleanNames)); return Tweaks.Plain == on; }, true));
+        }
+
+        /// 只有这里会动桌面上的文件名，而且先列出来、点了确定才改
+        void CleanNames()
+        {
+            var l = Tweaks.Tailed(); if (l.Count == 0) return; string some = string.Join("\n", l.Take(8).Select(p => "· " + System.IO.Path.GetFileNameWithoutExtension(p.Key) + "  →  " + System.IO.Path.GetFileNameWithoutExtension(p.Value))) + (l.Count > 8 ? "\n· …" : "");
+            if (MessageBox.Show(this, T("桌面上有 " + l.Count + " 个快捷方式的名字带后缀，要一起改掉吗？\n\n", "Rename " + L.Items(l.Count) + " on your desktop too?\n\n") + some, L.AppName, MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+            int bad = Tweaks.Rename(l); App.Current.Resync(); if (bad > 0) MessageBox.Show(this, T("有 " + bad + " 个没改成，可能是所有用户共用的，要管理员权限才能改名。", bad + " couldn't be renamed. They may be shared by all users, which needs administrator rights."), L.AppName);
         }
 
         UIElement KeepPage()
