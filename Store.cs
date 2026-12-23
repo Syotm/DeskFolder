@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Xml.Linq;
+using static DeskFolder.L;
 
 namespace DeskFolder
 {
@@ -60,7 +61,8 @@ namespace DeskFolder
         void Defaults()
         {
             void C(string id, string name) => Cats.Add(new Category { Id = id, Name = name, Icon = id + ".ico" });
-            C("game", "游戏"); C("ai", "AI"); C("work", "工作"); C("social", "社交"); C("other", "其他");
+            L.Code = L.System; // 第一次用，跟着系统语言走
+            C("game", T("游戏", "Games")); C("ai", "AI"); C("work", T("工作", "Work")); C("social", T("社交", "Social")); C("other", T("其他", "Other"));
             void R(string to, string name, string target = "") => Rules.Add(new Rule { To = to, Name = Split(name), Target = Split(target) });
             // 从上往下匹配，先中先得；都不中就进最后一个分类
             R("other", "wallpaper engine,壁纸引擎");
@@ -86,7 +88,7 @@ namespace DeskFolder
                 }
                 Cats.Add(cat);
             }
-            HotkeyText = (string)d.Root.Attribute("hotkey") ?? Hotkey.Default; int? old = (int?)d.Root.Attribute("glass"); /* 旧版存的是反过来的透明度 */ Solid = Math.Max(0, Math.Min(100, (int?)d.Root.Attribute("solid") ?? (old == null ? 60 : 100 - old.Value)));
+            L.Code = (string)d.Root.Attribute("lang") ?? "zh"; HotkeyText = (string)d.Root.Attribute("hotkey") ?? Hotkey.Default; int? old = (int?)d.Root.Attribute("glass"); /* 旧版存的是反过来的透明度 */ Solid = Math.Max(0, Math.Min(100, (int?)d.Root.Attribute("solid") ?? (old == null ? 60 : 100 - old.Value)));
             Anim = (string)d.Root.Attribute("anim"); if (!Stage.Styles.Any(s => s[0] == Anim)) Anim = "bubble";
             Speed = Math.Max(50, Math.Min(200, (int?)d.Root.Attribute("speed") ?? 100)); Tuck = (string)d.Root.Attribute("tuck") == "1";
             if (Cats.Count == 0) throw new InvalidDataException("config.xml 里没有分类");
@@ -100,7 +102,7 @@ namespace DeskFolder
 
         public void Save()
         {
-            var d = new XDocument(new XElement("deskfolder", new XAttribute("hotkey", HotkeyText), new XAttribute("solid", Solid), new XAttribute("anim", Anim), new XAttribute("speed", Speed), Tuck ? new XAttribute("tuck", "1") : null,
+            var d = new XDocument(new XElement("deskfolder", new XAttribute("lang", L.Code), new XAttribute("hotkey", HotkeyText), new XAttribute("solid", Solid), new XAttribute("anim", Anim), new XAttribute("speed", Speed), Tuck ? new XAttribute("tuck", "1") : null,
                 Cats.Select(c => new XElement("category", new XAttribute("id", c.Id), new XAttribute("name", c.Name), new XAttribute("icon", c.Icon), c.Look == null ? null : new XAttribute("look", c.Look),
                     c.Items.Select(i => new XElement("item", new XAttribute("name", i.Name), new XAttribute("path", Rel(i.Path)), i.Source == null ? null : new XAttribute("source", i.Source), i.Icon == null ? null : new XAttribute("icon", Rel(i.Icon)), i.Uses == 0 ? null : new XAttribute("uses", i.Uses))))),
                 new XComment(" 自动归类规则：从上往下匹配。name 对名字，target 对快捷方式指向的路径或网址 "),
@@ -131,7 +133,7 @@ namespace DeskFolder
         {
             string n = name.ToLowerInvariant(), e = System.IO.Path.GetFileNameWithoutExtension(exe).ToLowerInvariant(), t = exe.ToLowerInvariant();
             foreach (var r in Rules) if (r.Name.Any(k => Hit(n, k) || Hit(e, k)) || r.Target.Any(t.Contains)) { var c = Find(r.To); if (c != null) return c; }
-            return e == "explorer" ? Cats.FirstOrDefault(c => c.Name.Contains("文件")) ?? Fallback : Fallback;
+            return e == "explorer" ? Cats.FirstOrDefault(c => c.Name.Contains("文件") || c.Name.IndexOf("file", StringComparison.OrdinalIgnoreCase) >= 0) ?? Fallback : Fallback;
         }
 
         /// 兜底分类：「其他」；它被删了就用最后一个

@@ -8,6 +8,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using WF = System.Windows.Forms;
+using static DeskFolder.L;
 
 namespace DeskFolder
 {
@@ -20,7 +21,7 @@ namespace DeskFolder
         {
             System.Drawing.Icon ico;
             using (var s = typeof(Tray).Assembly.GetManifestResourceStream("tray.ico")) ico = new System.Drawing.Icon(s, WF.SystemInformation.SmallIconSize);
-            _icon = new WF.NotifyIcon { Icon = ico, Text = "桌面管理软件", Visible = true };
+            _icon = new WF.NotifyIcon { Icon = ico, Text = L.AppName, Visible = true };
             _icon.MouseUp += (s, e) =>
             {
                 Native.GetCursorPos(out var at);
@@ -28,6 +29,8 @@ namespace DeskFolder
                 else if (e.Button == WF.MouseButtons.Right) App.Current.Dispatcher.BeginInvoke(new Action(() => Open(at)));
             };
         }
+
+        public void Relabel() => _icon.Text = L.AppName;
 
         void Open(POINT at)
         {
@@ -40,13 +43,13 @@ namespace DeskFolder
             foreach (var c in App.Store.Cats.ToList()) Add(c.Name, () => App.Current.OpenCategory(c, at));
             Line();
             var vis = Native.DesktopIconsVisible;
-            var hide = Add("隐藏桌面图标", () => Native.ShowDesktopIcons(vis == false)); hide.IsChecked = vis == false; hide.IsEnabled = vis != null;
-            var tuck = Add("运行中的软件收进文件夹", () => { App.Current.SetTuck(!App.Store.Tuck); App.Current.SettingsChanged(); }); tuck.IsChecked = App.Store.Tuck;
-            Add("修复白图标…", App.Current.FixIcons);
-            Add("设置…", App.Current.ShowSettings);
-            if (Updater.Ready) Add("更新到新版并重启", Updater.Apply);
+            var hide = Add(T("隐藏桌面图标", "Hide desktop icons"), () => Native.ShowDesktopIcons(vis == false)); hide.IsChecked = vis == false; hide.IsEnabled = vis != null;
+            var tuck = Add(T("运行中的软件收进文件夹", "Keep running apps in folders"), () => { App.Current.SetTuck(!App.Store.Tuck); App.Current.SettingsChanged(); }); tuck.IsChecked = App.Store.Tuck;
+            Add(T("修复白图标…", "Fix blank icons…"), App.Current.FixIcons);
+            Add(T("设置…", "Settings…"), App.Current.ShowSettings);
+            if (Updater.Ready) Add(T("更新到新版并重启", "Update and restart"), Updater.Apply);
             Line();
-            Add("退出", App.Current.Shutdown);
+            Add(T("退出", "Quit"), App.Current.Shutdown);
 
             // 菜单自己不会成为前台窗口，用一个看不见的小窗口当主人：点别处 → 它失去焦点 → 菜单收起
             var host = new Window { WindowStyle = WindowStyle.None, AllowsTransparency = true, Opacity = 0, ShowInTaskbar = false, Topmost = true, Width = 1, Height = 1, Left = 0, Top = 0, Title = "菜单" };
@@ -83,7 +86,7 @@ namespace DeskFolder
                 try { File.Copy(New, Exe); } catch { if (File.Exists(Exe)) File.Delete(Exe); File.Move(Old, Exe); throw; }
                 Restart = true; App.Current.Shutdown();
             }
-            catch (Exception e) { App.Log(e); MessageBox.Show("更新没成功，还在用原来的版本。\n" + e.Message, "桌面管理软件"); }
+            catch (Exception e) { App.Log(e); MessageBox.Show(T("更新没成功，还在用原来的版本。\n", "The update didn't go through. You're still on the old version.\n") + e.Message, L.AppName); }
         }
 
         public static void Clean() { try { if (File.Exists(Old)) File.Delete(Old); } catch { } }

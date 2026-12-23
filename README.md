@@ -6,10 +6,12 @@
 
 **桌面只留壁纸，软件都收进任务栏的文件夹里。**
 
+简体中文 · [English](README.en.md)
+
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
 ![.NET Framework](https://img.shields.io/badge/.NET%20Framework-4.8-512BD4)
 ![C# WPF](https://img.shields.io/badge/C%23-WPF-239120)
-![version](https://img.shields.io/badge/版本-2.2.0-E22E70)
+![version](https://img.shields.io/badge/版本-1.0-E22E70)
 
 <img src="docs/hero.gif" width="860" alt="点任务栏上的文件夹，毛玻璃窗口像水泡一样弹出来">
 
@@ -34,6 +36,7 @@
 | **批量整理** | 框选、`Ctrl` / `Shift` 多选，一起移动或移除；移除的可以找回来 |
 | **隐藏桌面图标** | 一个开关，桌面只剩壁纸，随时切回来 |
 | **修复白图标** | 任务栏或桌面的图标变成白纸时，一键清掉 Windows 坏掉的图标缓存 |
+| **两种语言** | 简体中文和 English，设置里切换 |
 
 ### 六种弹出动画
 
@@ -82,6 +85,7 @@ dotnet build -c Release -o out
 | 文件 | 内容 |
 |---|---|
 | `Program.cs` | 启动、单实例、主题 |
+| `Lang.cs` | 界面语言 |
 | `Store.cs` | 分类、规则、存档 |
 | `PopupWindow.cs` | 分类弹出窗口和搜索 |
 | `Stage.cs` | 毛玻璃和弹出动画 |

@@ -10,6 +10,7 @@ using System.Windows;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Threading;
+using static DeskFolder.L;
 
 namespace DeskFolder
 {
@@ -54,7 +55,7 @@ namespace DeskFolder
         static void RunApp(string msg)
         {
             try { new App().Start(msg); }
-            catch (Exception e) { App.Log(e); if (App.Up) return; /* 已经正常跑过，这是退出时的小问题，不打扰 */ MessageBox.Show("启动失败：" + e.Message + "\n详情记在 data\\error.log 里。", "桌面管理软件"); }
+            catch (Exception e) { App.Log(e); if (App.Up) return; /* 已经正常跑过，这是退出时的小问题，不打扰 */ MessageBox.Show(T("启动失败：", "Couldn't start: ") + e.Message + T("\n详情记在 data\\error.log 里。", "\nDetails are in data\\error.log."), L.AppName); }
         }
     }
 
@@ -88,6 +89,7 @@ namespace DeskFolder
             WatchDesktop();
             Hotkey.Pressed += _popup.ToggleSearch; if (!Hotkey.Set(Store.HotkeyText)) Log(new Exception("快捷键 " + Store.HotkeyText + " 被别的软件占用"));
             Running.Changed += _popup.RunningChanged;
+            _popup.Relabel();
             Dispatcher.BeginInvoke(new Action(() => { Up = true; Handle(msg); _popup.Preload(); Running.Set(Store.Tuck); }), DispatcherPriority.Background);
             Run();
         }
@@ -127,21 +129,27 @@ namespace DeskFolder
         public void OpenCategory(Category c, POINT at) => _popup.Toggle(c, at, Environment.TickCount, true);
 
         public void Preview(Window beside, bool replay) => _popup.Preview(beside, replay);
+        public void SetLang(string code)
+        {
+            if (L.Code == code) return; L.Code = code; Store.Save(); _popup.Relabel(); _tray.Relabel(); Running.Forget();
+            if (_settings != null) { var old = _settings; double x = old.Left, y = old.Top; old.Close(); ShowSettings(); _settings.WindowStartupLocation = WindowStartupLocation.Manual; _settings.Left = x; _settings.Top = y; }
+        }
+
         public bool SetTuck(bool on) { Store.Tuck = on; Store.Save(); Running.Set(on); return true; }
 
         bool _fixing;
         /// 修系统的白图标。要重启任务栏，先说清楚再动手
         public async void FixIcons()
         {
-            if (_fixing || MessageBox.Show("任务栏或桌面上有图标变成白纸，是 Windows 的图标缓存坏了。\n\n点「确定」会清掉缓存、重启任务栏：\n· 屏幕会闪一下，几秒后恢复\n· 开着的文件夹窗口会关掉，其他软件不受影响\n· 正在复制文件的话，等复制完再来", "修复白图标", MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK) return;
+            if (_fixing || MessageBox.Show(T("任务栏或桌面上有图标变成白纸，是 Windows 的图标缓存坏了。\n\n点「确定」会清掉缓存、重启任务栏：\n· 屏幕会闪一下，几秒后恢复\n· 开着的文件夹窗口会关掉，其他软件不受影响\n· TranslucentTB 会先退出，修完自动打开\n· 正在复制文件的话，等复制完再来", "Blank icons on the taskbar or desktop mean Windows' icon cache is damaged.\n\nOK clears the cache and restarts the taskbar:\n· The screen flickers and comes back in a few seconds\n· Open File Explorer windows close; other apps aren't affected\n· TranslucentTB is closed first and reopened afterwards\n· If you're copying files, wait until that finishes"), T("修复白图标", "Fix blank icons"), MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK) return;
             _fixing = true; bool hidden = Native.DesktopIconsVisible == false;
             try
             {
                 int left = await System.Threading.Tasks.Task.Run(() => Repair.Run()); await System.Threading.Tasks.Task.Delay(2000);
                 if (hidden && Native.DesktopIconsVisible == true) Native.ShowDesktopIcons(false);
-                Running.Reconnect(); MessageBox.Show(left == 0 ? "图标缓存已经清干净，系统正在重新生成。" : "有 " + left + " 个缓存文件被别的程序占着，没删掉。如果还有白图标，重启电脑后再修一次。", "修复白图标");
+                Running.Reconnect(); MessageBox.Show((left == 0 ? T("图标缓存已经清干净，系统正在重新生成。", "The icon cache is cleared. Windows is rebuilding it now.") : T("有 " + left + " 个缓存文件被别的程序占着，没删掉。如果还有白图标，重启电脑后再修一次。", left + " cache file(s) were in use and couldn't be deleted. If you still see blank icons, restart the PC and try again.")) + (Repair.Lost == "" ? "" : T("\n" + Repair.Lost + " 没能自动打开，请手动开一下。", "\nCouldn't reopen " + Repair.Lost + ". Please start it yourself.")), T("修复白图标", "Fix blank icons"));
             }
-            catch (Exception e) { Log(e); MessageBox.Show("没修成。\n" + e.Message, "修复白图标"); }
+            catch (Exception e) { Log(e); MessageBox.Show(T("没修成。\n", "The repair didn't work.\n") + e.Message, T("修复白图标", "Fix blank icons")); }
             finally { _fixing = false; }
         }
 

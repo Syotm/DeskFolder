@@ -13,13 +13,14 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using static DeskFolder.L;
 
 namespace DeskFolder
 {
     class PopupWindow : Window
     {
         const double Tile = 100, Pad = 14;
-        readonly ListBox _list; readonly TextBox _search; readonly TextBlock _title, _hint, _empty; readonly Border _root; readonly Button _pin, _new;
+        readonly ListBox _list; readonly TextBox _search; readonly TextBlock _title, _hint, _empty; readonly Border _root; readonly Button _pin, _new, _more;
         readonly Stage _stage; readonly DockPanel _head; bool _shown; RECT _panel;
         static readonly ConcurrentDictionary<string, IconArt> Icons = new ConcurrentDictionary<string, IconArt>(StringComparer.OrdinalIgnoreCase);
         readonly BlockingCollection<Tuple<string, Image>> _jobs = new BlockingCollection<Tuple<string, Image>>();
@@ -30,20 +31,20 @@ namespace DeskFolder
         {
             Ui.Base(this);
             WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Topmost = true; Background = Brushes.Transparent;
-            WindowStartupLocation = WindowStartupLocation.Manual; Left = Top = -5000; Width = 400; Height = 300; Title = "桌面管理软件"; AllowDrop = true;
+            WindowStartupLocation = WindowStartupLocation.Manual; Left = Top = -5000; Width = 400; Height = 300; Title = L.AppName; AllowDrop = true;
             AllowsTransparency = true; // 真透明的窗口：毛玻璃、边框、阴影都由 Stage 自己画，不依赖系统
 
             _title = Ui.Text("", 15, "Text", true); _title.VerticalAlignment = VerticalAlignment.Center; _title.TextWrapping = TextWrapping.NoWrap; _title.TextTrimming = TextTrimming.CharacterEllipsis;
             _search = new TextBox { Style = Ui.S("Input"), Width = 170, Height = 30, Padding = new Thickness(28, 0, 8, 0) };
             _search.TextChanged += (s, e) => Fill();
-            _hint = Ui.Text("搜索全部", 12.5, "Sub"); _hint.IsHitTestVisible = false; _hint.Margin = new Thickness(30, 0, 0, 0); _hint.VerticalAlignment = VerticalAlignment.Center;
+            _hint = Ui.Text(T("搜索全部", "Search all"), 12.5, "Sub"); _hint.IsHitTestVisible = false; _hint.Margin = new Thickness(30, 0, 0, 0); _hint.VerticalAlignment = VerticalAlignment.Center;
             var lens = Ui.Glyph("M9,5 A4,4 0 1 1 1,5 A4,4 0 1 1 9,5 M8,8 L12,12"); lens.IsHitTestVisible = false; lens.HorizontalAlignment = HorizontalAlignment.Left; lens.VerticalAlignment = VerticalAlignment.Center; lens.Margin = new Thickness(9, 0, 0, 0); lens.Opacity = .75;
             var box = new Grid { Children = { _search, _hint, lens } };
 
-            _pin = Ui.Button(Ui.Glyph("M4,1 L10,1 M5,1 L5,6 L3,8.5 L11,8.5 L9,6 L9,1 M7,8.5 L7,13"), () => SetPinned(!_pinned)); _pin.ToolTip = "保持打开（方便拖东西进来）"; _pin.Width = _pin.Height = 30; _pin.Margin = new Thickness(6, 0, 0, 0);
-            var more = Ui.Button(Ui.Glyph("M1,6 L1.01,6 M7,6 L7.01,6 M13,6 L13.01,6"), () => { }); ((System.Windows.Shapes.Path)more.Content).StrokeThickness = 2.6; more.ToolTip = "更多"; more.Width = more.Height = 30; more.Margin = new Thickness(2, 0, 0, 0);
+            _pin = Ui.Button(Ui.Glyph("M4,1 L10,1 M5,1 L5,6 L3,8.5 L11,8.5 L9,6 L9,1 M7,8.5 L7,13"), () => SetPinned(!_pinned)); _pin.ToolTip = T("保持打开（方便拖东西进来）", "Keep open (handy for dragging things in)"); _pin.Width = _pin.Height = 30; _pin.Margin = new Thickness(6, 0, 0, 0);
+            var more = _more = Ui.Button(Ui.Glyph("M1,6 L1.01,6 M7,6 L7.01,6 M13,6 L13.01,6"), () => { }); ((System.Windows.Shapes.Path)more.Content).StrokeThickness = 2.6; more.ToolTip = T("更多", "More"); more.Width = more.Height = 30; more.Margin = new Thickness(2, 0, 0, 0);
             more.Click += (s, e) => { var m = MoreMenu(); m.PlacementTarget = more; m.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom; m.IsOpen = true; };
-            _new = Ui.Button("更新", Updater.Apply); _new.ToolTip = "有新版，点一下更新并重启"; _new.Padding = new Thickness(11, 5, 11, 5); _new.Margin = new Thickness(0, 0, 8, 0); _new.VerticalAlignment = VerticalAlignment.Center; _new.SetResourceReference(BackgroundProperty, "Accent"); _new.Foreground = Brushes.White; _new.Visibility = Visibility.Collapsed;
+            _new = Ui.Button(T("更新", "Update"), Updater.Apply); _new.ToolTip = T("有新版，点一下更新并重启", "A new version is ready. Click to update and restart"); _new.Padding = new Thickness(11, 5, 11, 5); _new.Margin = new Thickness(0, 0, 8, 0); _new.VerticalAlignment = VerticalAlignment.Center; _new.SetResourceReference(BackgroundProperty, "Accent"); _new.Foreground = Brushes.White; _new.Visibility = Visibility.Collapsed;
             var right = new StackPanel { Orientation = Orientation.Horizontal, Children = { _new, box, _pin, more } }; DockPanel.SetDock(right, Dock.Right);
             var head = _head = new DockPanel { Margin = new Thickness(8, 0, 2, 10), Children = { right, _title } };
             DockPanel.SetDock(head, Dock.Top);
@@ -109,6 +110,13 @@ namespace DeskFolder
                 catch (Exception e) { App.Log(e); }
         }
 
+        /// 换语言后，常驻的几个文字跟着换
+        public void Relabel()
+        {
+            Title = L.AppName; _hint.Text = T("搜索全部", "Search all"); _pin.ToolTip = T("保持打开（方便拖东西进来）", "Keep open (handy for dragging things in)"); _more.ToolTip = T("更多", "More");
+            _new.Content = T("更新", "Update"); _new.ToolTip = T("有新版，点一下更新并重启", "A new version is ready. Click to update and restart"); if (_cat != null) Fill();
+        }
+
         public void Toggle(Category c, POINT at, int tick, bool force)
         {
             // 窗口开着时再点同一个图标：点下去的瞬间窗口已因失焦而收起，这里就不再弹出来
@@ -126,12 +134,12 @@ namespace DeskFolder
         static MONITORINFO Monitor(POINT p) { var mi = new MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(MONITORINFO)) }; Native.GetMonitorInfo(Native.MonitorFromPoint(p, 2), ref mi); return mi; }
 
         // ---- 快捷键搜索：在鼠标所在的屏幕中间弹出，没打字时先列最常用的 ----
-        static readonly Category Everywhere = new Category { Id = "*", Name = "常用" };
+        static readonly Category Everywhere = new Category { Id = "*" };
         static void FillTop() => Everywhere.Items = Running.All.Concat(App.Store.Cats.SelectMany(c => c.Items).Where(i => i.Uses > 0 && i.Live == null).OrderByDescending(i => i.Uses)).Take(10).ToList(); // 正在运行的排前面，可以当切换器用
         public void ToggleSearch()
         {
             if (_busy) return;
-            FillTop(); Everywhere.Name = Everywhere.Items.Count > 0 ? "常用" : "搜索"; Native.GetCursorPos(out var at); Toggle(Everywhere, at, Environment.TickCount, false);
+            FillTop(); Everywhere.Name = Everywhere.Items.Count > 0 ? T("常用", "Frequent") : T("搜索", "Search"); Native.GetCursorPos(out var at); Toggle(Everywhere, at, Environment.TickCount, false);
         }
 
         // 太透时，名字要靠一圈描影才看得清
@@ -180,7 +188,7 @@ namespace DeskFolder
             if (q != "") items = App.Store.Cats.SelectMany(c => c.Items.Concat(Running.Guests(c))).Where(i => i.Key.Contains(q)).OrderBy(i => i.Key.StartsWith(q, StringComparison.Ordinal) ? 0 : 1).ThenByDescending(i => i.Uses);
             _tap = false; _list.Items.Clear();
             foreach (var i in items) _list.Items.Add(MakeTile(i));
-            _empty.Text = _list.Items.Count > 0 ? "" : q != "" ? "没有找到「" + _search.Text.Trim() + "」" : _cat == Everywhere ? "打几个字，搜全部分类" : "这里还是空的\n点右上角 ⋯ 添加应用或文件";
+            _empty.Text = _list.Items.Count > 0 ? "" : q != "" ? T("没有找到「" + _search.Text.Trim() + "」", "Nothing found for \"" + _search.Text.Trim() + "\"") : _cat == Everywhere ? T("打几个字，搜全部分类", "Type to search every category") : T("这里还是空的\n点右上角 ⋯ 添加应用或文件", "Nothing here yet\nClick ⋯ at the top right to add apps or files");
             if (q != "" && _list.Items.Count > 0) _list.SelectedIndex = 0;
             ShowTitle();
         }
@@ -188,8 +196,8 @@ namespace DeskFolder
         void ShowTitle()
         {
             if (_cat == null) return; int n = _list.SelectedItems.Count;
-            _title.Text = Multi ? (n == 0 ? "点图标来选" : "已选 " + n + " 项") : _search.Text.Trim() == "" ? _cat.Name : "搜索结果";
-            _title.ToolTip = Multi ? "右键可以批量移动、移除" : null;
+            _title.Text = Multi ? (n == 0 ? T("点图标来选", "Click icons to select") : T("已选 " + n + " 项", n + " selected")) : _search.Text.Trim() == "" ? _cat.Name : T("搜索结果", "Results");
+            _title.ToolTip = Multi ? T("右键可以批量移动、移除", "Right-click to move or remove them together") : null;
         }
 
         List<Item> Picked => _list.Items.Cast<ListBoxItem>().Where(x => x.IsSelected && !((Item)x.Tag).Guest).Select(x => (Item)x.Tag).ToList(); // 临时显示的不参加批量操作
@@ -245,8 +253,8 @@ namespace DeskFolder
             var pic = new Grid { Width = 44, Height = 44, Margin = new Thickness(0, 10, 0, 6), Children = { ph, img } };
             if (i.Live != null) { var dot = new Border { Width = 16, Height = 3, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, -5), IsHitTestVisible = false }; dot.SetResourceReference(Border.BackgroundProperty, "Accent"); pic.Children.Add(dot); } // 正在运行
             img.Tag = ph; if (Icons.TryGetValue(i.IconKey, out var b) && b != null) Dress(img, b); else _jobs.Add(Tuple.Create(i.IconKey, img));
-            var li = new ListBoxItem { Content = new StackPanel { Children = { pic, tb }, Background = Brushes.Transparent }, Tag = i, ToolTip = i.Live == null ? i.Name : i.Name + "\n正在运行，双击切过去" };
-            System.Windows.Automation.AutomationProperties.SetName(li, i.Live == null ? i.Name : i.Name + "，正在运行");
+            var li = new ListBoxItem { Content = new StackPanel { Children = { pic, tb }, Background = Brushes.Transparent }, Tag = i, ToolTip = i.Live == null ? i.Name : i.Name + T("\n正在运行，双击切过去", "\nRunning. Double-click to switch to it") };
+            System.Windows.Automation.AutomationProperties.SetName(li, i.Live == null ? i.Name : i.Name + T("，正在运行", ", running"));
             li.PreviewMouseRightButtonDown += (s, e) => e.Handled = true;
             li.MouseRightButtonUp += (s, e) => { var m = li.IsSelected && !i.Guest && Picked.Count > 1 ? BatchMenu(Picked) : ItemMenu(i); m.PlacementTarget = li; m.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint; m.IsOpen = true; e.Handled = true; };
             return li;
@@ -308,7 +316,7 @@ namespace DeskFolder
         {
             if (i.Live != null && !admin && !again) { var h = i.Live.Wins.FirstOrDefault(); if (!_pinned) HideNow(); if (Running.Focus(h)) return; }
             if (i.Guest) { Start(i.Path, i.Name, admin); return; }
-            if (!File.Exists(i.Path) && !Directory.Exists(i.Path)) { Say("找不到「" + i.Name + "」了，可能被移动或删除。\n" + i.Path); return; }
+            if (!File.Exists(i.Path) && !Directory.Exists(i.Path)) { Say(T("找不到「" + i.Name + "」了，可能被移动或删除。\n", "Can't find \"" + i.Name + "\". It may have been moved or deleted.\n") + i.Path); return; }
             if (!_pinned) HideNow(); i.Uses++;
             try { App.Store.Save(); } catch (Exception e) { App.Log(e); }
             Start(i.Path, i.Name, admin);
@@ -319,10 +327,10 @@ namespace DeskFolder
             if (!_pinned) HideNow();
             try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, Verb = admin ? "runas" : "" }); }
             catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223) { } // 用户在系统提示里点了取消
-            catch (Exception e) { App.Log(e); Say("打不开「" + name + "」。\n" + e.Message); }
+            catch (Exception e) { App.Log(e); Say(T("打不开「" + name + "」。\n", "Couldn't open \"" + name + "\".\n") + e.Message); }
         }
 
-        void Say(string s) { _busy = true; try { MessageBox.Show(s, "桌面管理软件", MessageBoxButton.OK, MessageBoxImage.Information); } finally { _busy = false; } }
+        void Say(string s) { _busy = true; try { MessageBox.Show(s, L.AppName, MessageBoxButton.OK, MessageBoxImage.Information); } finally { _busy = false; } }
         T Busy<T>(Func<T> f) { _busy = true; try { return f(); } finally { _busy = false; if (_shown) { Activate(); Native.SetForegroundWindow(Handle); _search.Focus(); Keyboard.Focus(_search); } } }
 
         static MenuItem M(string h, Action a, bool on = true) { var m = new MenuItem { Header = h, IsEnabled = on }; if (a != null) m.Click += (s, e) => a(); return m; }
@@ -333,61 +341,61 @@ namespace DeskFolder
             var m = new ContextMenu { FontFamily = Ui.Font };
             if (i.Live != null)
             {
-                foreach (var h in i.Live.Wins.Take(9)) { string t = Running.Title(h); m.Items.Add(M("切到  " + (t.Length > 32 ? t.Substring(0, 32) + "…" : t).Replace("_", "__"), () => { if (!_pinned) HideNow(); Running.Focus(h); })); }
-                m.Items.Add(M("再开一个", () => Launch(i, false, true))); m.Items.Add(M(i.Live.Wins.Count > 1 ? "关闭全部窗口" : "关闭窗口", () => Running.Close(i.Live)));
+                foreach (var h in i.Live.Wins.Take(9)) { string t = Running.Title(h); m.Items.Add(M(T("切到  ", "Switch to  ") + (t.Length > 32 ? t.Substring(0, 32) + "…" : t).Replace("_", "__"), () => { if (!_pinned) HideNow(); Running.Focus(h); })); }
+                m.Items.Add(M(T("再开一个", "Open another"), () => Launch(i, false, true))); m.Items.Add(M(i.Live.Wins.Count > 1 ? T("关闭全部窗口", "Close all windows") : T("关闭窗口", "Close window"), () => Running.Close(i.Live)));
             }
             if (i.Guest)
             {
-                var keep = M("固定到", null, File.Exists(i.Path)); foreach (var c in App.Store.Cats) keep.Items.Add(M(c.Name, () => { var x = App.Store.Add(c, i.Path, false); if (x != null) { x.Name = i.Name; x.Index(); } App.Store.Save(); Running.Refresh(); App.Current.Changed(); }));
+                var keep = M(T("固定到", "Keep in"), null, File.Exists(i.Path)); foreach (var c in App.Store.Cats) keep.Items.Add(M(c.Name, () => { var x = App.Store.Add(c, i.Path, false); if (x != null) { x.Name = i.Name; x.Index(); } App.Store.Save(); Running.Refresh(); App.Current.Changed(); }));
                 m.Items.Add(keep); return m;
             }
-            var own = Owner_(i); if (i.Live == null) m.Items.Add(M("打开", () => Launch(i, false)));
-            if (i.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || i.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) m.Items.Add(M("以管理员身份运行", () => Launch(i, true)));
-            m.Items.Add(M("打开所在位置", () => { var t = i.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ? Shell.Target(i.Path) : i.Path; if (!File.Exists(t) && !Directory.Exists(t)) t = i.Path; HideNow(); Process.Start("explorer.exe", "/select,\"" + t + "\""); }));
+            var own = Owner_(i); if (i.Live == null) m.Items.Add(M(T("打开", "Open"), () => Launch(i, false)));
+            if (i.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || i.Path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) m.Items.Add(M(T("以管理员身份运行", "Run as administrator"), () => Launch(i, true)));
+            m.Items.Add(M(T("打开所在位置", "Open file location"), () => { var t = i.Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ? Shell.Target(i.Path) : i.Path; if (!File.Exists(t) && !Directory.Exists(t)) t = i.Path; HideNow(); Process.Start("explorer.exe", "/select,\"" + t + "\""); }));
             m.Items.Add(MoveMenu(new List<Item> { i }, own));
-            m.Items.Add(M("重命名…", () => { var n = Busy(() => Ui.Ask(this, "重命名", i.Name, "保存")); if (n != null) { i.Name = n; i.Index(); App.Store.Save(); App.Current.Changed(); } }));
-            m.Items.Add(M("更换图标…", () => PickIcon(i))); if (i.Icon != null) m.Items.Add(M("恢复原来的图标", () => { App.Store.SetItemIcon(i, null); App.Current.Changed(); }));
-            m.Items.Add(M("从这里移除", () => RemoveItem(i)));
-            m.Items.Add(M("多选", () => { ClearPick(); _tap = true; var li = _list.Items.Cast<ListBoxItem>().FirstOrDefault(x => x.Tag == i); if (li != null) li.IsSelected = true; ShowTitle(); }));
+            m.Items.Add(M(T("重命名…", "Rename…"), () => { var n = Busy(() => Ui.Ask(this, T("重命名", "Rename"), i.Name, T("保存", "Save"))); if (n != null) { i.Name = n; i.Index(); App.Store.Save(); App.Current.Changed(); } }));
+            m.Items.Add(M(T("更换图标…", "Change icon…"), () => PickIcon(i))); if (i.Icon != null) m.Items.Add(M(T("恢复原来的图标", "Restore original icon"), () => { App.Store.SetItemIcon(i, null); App.Current.Changed(); }));
+            m.Items.Add(M(T("从这里移除", "Remove from here"), () => RemoveItem(i)));
+            m.Items.Add(M(T("多选", "Select multiple"), () => { ClearPick(); _tap = true; var li = _list.Items.Cast<ListBoxItem>().FirstOrDefault(x => x.Tag == i); if (li != null) li.IsSelected = true; ShowTitle(); }));
             return m;
         }
 
         void PickIcon(Item i)
         {
-            var d = new Microsoft.Win32.OpenFileDialog { Title = "给「" + i.Name + "」选图标", Filter = "图片或程序|*.png;*.ico;*.jpg;*.jpeg;*.bmp;*.exe;*.lnk", DereferenceLinks = false };
+            var d = new Microsoft.Win32.OpenFileDialog { Title = T("给「" + i.Name + "」选图标", "Choose an icon for \"" + i.Name + "\""), Filter = T("图片或程序", "Images or programs") + "|*.png;*.ico;*.jpg;*.jpeg;*.bmp;*.exe;*.lnk", DereferenceLinks = false };
             if (Busy(() => d.ShowDialog(this)) != true) return;
             string ext = Path.GetExtension(d.FileName).ToLowerInvariant(); BitmapSource b = ext == ".exe" || ext == ".lnk" ? Shell.Icon(d.FileName, 256)?.Img : Ui.Ico(d.FileName, 256); // 选程序就取它自己的图标
-            if (b == null) { Say("这个文件里取不到图标，换一个试试。"); return; }
-            try { App.Store.SetItemIcon(i, b); App.Current.Changed(); } catch (Exception e) { App.Log(e); Say("图标没换成。\n" + e.Message); }
+            if (b == null) { Say(T("这个文件里取不到图标，换一个试试。", "No icon found in that file. Try another one.")); return; }
+            try { App.Store.SetItemIcon(i, b); App.Current.Changed(); } catch (Exception e) { App.Log(e); Say(T("图标没换成。\n", "Couldn't change the icon.\n") + e.Message); }
         }
 
         ContextMenu BatchMenu(List<Item> l)
         {
             var m = new ContextMenu { FontFamily = Ui.Font }; var owners = l.Select(Owner_).Distinct().ToList();
-            m.Items.Add(M("打开这 " + l.Count + " 项", () => LaunchAll(l)));
+            m.Items.Add(M(T("打开这 " + l.Count + " 项", "Open these " + L.Items(l.Count)), () => LaunchAll(l)));
             m.Items.Add(MoveMenu(l, owners.Count == 1 ? owners[0] : null));
-            m.Items.Add(M("从这里移除…", () => RemoveAll(l)));
-            m.Items.Add(M("取消选择", ClearPick));
+            m.Items.Add(M(T("从这里移除…", "Remove from here…"), () => RemoveAll(l)));
+            m.Items.Add(M(T("取消选择", "Clear selection"), ClearPick));
             return m;
         }
 
         MenuItem MoveMenu(List<Item> l, Category own)
         {
             void To(Category c) { foreach (var i in l) { var o = Owner_(i); if (o == c) continue; o.Items.Remove(i); c.Items.Add(i); } App.Store.Save(); App.Current.Changed(); }
-            var mv = M("移到", null); foreach (var c in App.Store.Cats.Where(c => c != own)) mv.Items.Add(M(c.Name, () => To(c)));
-            mv.Items.Add(M("新建分类…", () => { var c = Busy(() => CatOps.New(this)); if (c != null) To(c); }));
+            var mv = M(T("移到", "Move to"), null); foreach (var c in App.Store.Cats.Where(c => c != own)) mv.Items.Add(M(c.Name, () => To(c)));
+            mv.Items.Add(M(T("新建分类…", "New category…"), () => { var c = Busy(() => CatOps.New(this)); if (c != null) To(c); }));
             return mv;
         }
 
         void LaunchAll(List<Item> l)
         {
-            if (l.Count > 5 && !Busy(() => MessageBox.Show("要一次打开 " + l.Count + " 项吗？", "桌面管理软件", MessageBoxButton.OKCancel) == MessageBoxResult.OK)) return;
+            if (l.Count > 5 && !Busy(() => MessageBox.Show(T("要一次打开 " + l.Count + " 项吗？", "Open " + L.Items(l.Count) + " at once?"), L.AppName, MessageBoxButton.OKCancel) == MessageBoxResult.OK)) return;
             foreach (var i in l) Launch(i, false);
         }
 
         void RemoveAll(List<Item> l)
         {
-            if (!Busy(() => MessageBox.Show("从这里移除选中的 " + l.Count + " 项？\n只是不在这里显示，桌面上的原文件不会动。", "桌面管理软件", MessageBoxButton.OKCancel) == MessageBoxResult.OK)) return;
+            if (!Busy(() => MessageBox.Show(T("从这里移除选中的 " + l.Count + " 项？\n只是不在这里显示，桌面上的原文件不会动。", "Remove " + L.Items(l.Count) + " from here?\nThey just stop showing here. The original files on your desktop stay put."), L.AppName, MessageBoxButton.OKCancel) == MessageBoxResult.OK)) return;
             foreach (var i in l) App.Store.Remove(Owner_(i), i); App.Current.Changed();
         }
         void RemoveItem(Item i) { if (i.Guest) return; App.Store.Remove(Owner_(i), i); App.Current.Changed(); }
@@ -395,28 +403,28 @@ namespace DeskFolder
         ContextMenu MoreMenu()
         {
             var c = _cat; var st = App.Store; var m = new ContextMenu { FontFamily = Ui.Font };
-            if (c == Everywhere) { m.Items.Add(M("找回移除的…", () => Busy(() => { CatOps.Restore(this); return 0; }))); m.Items.Add(M("设置…", App.Current.ShowSettings)); return m; }
-            m.Items.Add(M("添加应用或文件…", () =>
+            if (c == Everywhere) { m.Items.Add(M(T("找回移除的…", "Restore removed…"), () => Busy(() => { CatOps.Restore(this); return 0; }))); m.Items.Add(M(T("设置…", "Settings…"), App.Current.ShowSettings)); return m; }
+            m.Items.Add(M(T("添加应用或文件…", "Add apps or files…"), () =>
             {
-                var d = new Microsoft.Win32.OpenFileDialog { Multiselect = true, DereferenceLinks = false, Title = "添加到「" + c.Name + "」", InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms) };
+                var d = new Microsoft.Win32.OpenFileDialog { Multiselect = true, DereferenceLinks = false, Title = T("添加到「" + c.Name + "」", "Add to \"" + c.Name + "\""), InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms) };
                 if (Busy(() => d.ShowDialog(this)) == true) { foreach (var f in d.FileNames) st.Add(c, f, false); st.Save(); App.Current.Changed(); }
             }));
-            m.Items.Add(M("添加文件夹…", () =>
+            m.Items.Add(M(T("添加文件夹…", "Add a folder…"), () =>
             {
-                using (var d = new System.Windows.Forms.FolderBrowserDialog { Description = "选一个文件夹，放进「" + c.Name + "」", ShowNewFolderButton = false })
+                using (var d = new System.Windows.Forms.FolderBrowserDialog { Description = T("选一个文件夹，放进「" + c.Name + "」", "Pick a folder to add to \"" + c.Name + "\""), ShowNewFolderButton = false })
                     if (Busy(() => d.ShowDialog()) == System.Windows.Forms.DialogResult.OK) { st.Add(c, d.SelectedPath, false); st.Save(); App.Current.Changed(); }
             }));
-            m.Items.Add(M("多选", () => { ClearPick(); _tap = true; ShowTitle(); }));
-            m.Items.Add(M("按名称排序", () => { c.Items.Sort((x, y) => string.Compare(x.Name, y.Name, StringComparison.CurrentCultureIgnoreCase)); st.Save(); App.Current.Changed(); }, c.Items.Count > 1));
-            var cat = M("管理分类", null);
-            cat.Items.Add(M("新建分类…", () => Busy(() => CatOps.New(this))));
-            cat.Items.Add(M("更换图标…", () => Busy(() => CatOps.ChangeIcon(c))));
-            cat.Items.Add(M("重命名…", () => Busy(() => CatOps.Rename(this, c))));
-            cat.Items.Add(M("自动归类…", () => Busy(() => { CatOps.EditRules(this, c); return 0; })));
-            cat.Items.Add(M("删除分类…", () => Busy(() => CatOps.Delete(c)), st.Cats.Count > 1));
+            m.Items.Add(M(T("多选", "Select multiple"), () => { ClearPick(); _tap = true; ShowTitle(); }));
+            m.Items.Add(M(T("按名称排序", "Sort by name"), () => { c.Items.Sort((x, y) => string.Compare(x.Name, y.Name, StringComparison.CurrentCultureIgnoreCase)); st.Save(); App.Current.Changed(); }, c.Items.Count > 1));
+            var cat = M(T("管理分类", "Manage category"), null);
+            cat.Items.Add(M(T("新建分类…", "New category…"), () => Busy(() => CatOps.New(this))));
+            cat.Items.Add(M(T("更换图标…", "Change icon…"), () => Busy(() => CatOps.ChangeIcon(c))));
+            cat.Items.Add(M(T("重命名…", "Rename…"), () => Busy(() => CatOps.Rename(this, c))));
+            cat.Items.Add(M(T("自动归类…", "Auto-sort rules…"), () => Busy(() => { CatOps.EditRules(this, c); return 0; })));
+            cat.Items.Add(M(T("删除分类…", "Delete category…"), () => Busy(() => CatOps.Delete(c)), st.Cats.Count > 1));
             m.Items.Add(cat);
-            m.Items.Add(M("找回移除的…", () => Busy(() => { CatOps.Restore(this); return 0; })));
-            m.Items.Add(M("设置…", App.Current.ShowSettings));
+            m.Items.Add(M(T("找回移除的…", "Restore removed…"), () => Busy(() => { CatOps.Restore(this); return 0; })));
+            m.Items.Add(M(T("设置…", "Settings…"), App.Current.ShowSettings));
             return m;
         }
 

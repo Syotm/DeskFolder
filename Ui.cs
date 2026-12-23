@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using static DeskFolder.L;
 
 namespace DeskFolder
 {
@@ -61,7 +62,7 @@ namespace DeskFolder
             var t = new TextBox { Text = value, Style = S("Input"), Padding = new Thickness(8, 7, 8, 7) }; string r = null;
             void Done() { if (t.Text.Trim() != "") { r = t.Text.Trim(); w.Close(); } }
             var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
-            var no = Button("取消", w.Close, true); no.IsCancel = true; no.Margin = new Thickness(0, 0, 8, 0);
+            var no = Button(T("取消", "Cancel"), w.Close, true); no.IsCancel = true; no.Margin = new Thickness(0, 0, 8, 0);
             var yes = Button(ok, Done, true); yes.IsDefault = true;
             row.Children.Add(no); row.Children.Add(yes);
             w.Content = new StackPanel { Margin = new Thickness(18), Children = { t, row } };

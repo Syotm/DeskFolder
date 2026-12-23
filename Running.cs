@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Threading;
+using static DeskFolder.L;
 
 namespace DeskFolder
 {
@@ -109,7 +110,10 @@ namespace DeskFolder
 
         // ---- 认出窗口是哪个软件 ----
         static readonly Dictionary<uint, Tuple<string, string>> _procs = new Dictionary<uint, Tuple<string, string>>(); static readonly Dictionary<string, string> _names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        static Tuple<string, string> Proc(uint pid)
+        /// 请一个进程自己退出：给它的每个窗口发「关闭」
+        public static void AskQuit(uint id) => EnumWindows((h, p) => { GetWindowThreadProcessId(h, out uint pid); if (pid == id) PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); return true; }, IntPtr.Zero);
+        /// 进程的程序路径和商店应用编号
+        internal static Tuple<string, string> Proc(uint pid)
         {
             if (_procs.TryGetValue(pid, out var r)) return r; string exe = "", id = null; var p = OpenProcess(0x1000, false, pid);
             if (p != IntPtr.Zero) try
@@ -123,7 +127,7 @@ namespace DeskFolder
         static string Describe(string exe)
         {
             if (_names.TryGetValue(exe, out var n)) return n; n = "";
-            if (exe.EndsWith("\\explorer.exe", StringComparison.OrdinalIgnoreCase)) n = "文件资源管理器"; else try { n = (FileVersionInfo.GetVersionInfo(exe).FileDescription ?? "").Trim(); } catch { }
+            if (exe.EndsWith("\\explorer.exe", StringComparison.OrdinalIgnoreCase)) n = T("文件资源管理器", "File Explorer"); else try { n = (FileVersionInfo.GetVersionInfo(exe).FileDescription ?? "").Trim(); } catch { }
             return _names[exe] = n == "" ? Path.GetFileNameWithoutExtension(exe) : n;
         }
         static string WindowId(IntPtr h)
@@ -174,6 +178,7 @@ namespace DeskFolder
         /// 这个分类里要多显示的运行中软件
         public static IEnumerable<Item> Guests(Category c) => On && _guests.TryGetValue(c, out var l) ? l : Enumerable.Empty<Item>();
         public static IEnumerable<Item> All => !On ? Enumerable.Empty<Item>() : App.Store.Cats.SelectMany(c => c.Items.Where(i => i.Live != null).Concat(Guests(c))).OrderBy(i => Apps.IndexOf(i.Live));
+        public static void Forget() { _names.Clear(); _guests.Clear(); Refresh(); } // 换语言后重新取名字
         public static void Refresh() { if (On) Sweep(); }
 
         public static bool Focus(IntPtr h)

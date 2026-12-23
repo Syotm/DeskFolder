@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -15,9 +16,33 @@ namespace DeskFolder
         static IntPtr Tray => Native.FindWindow("Shell_TrayWnd", null);
         static bool Wait(Func<bool> f, int ms) { for (int t = 0; t < ms; t += 100) { if (f()) return true; Thread.Sleep(100); } return f(); }
 
+        // 挂在任务栏进程里的美化软件，任务栏突然没了它会报错。先请它退出，任务栏回来后再开
+        static readonly string[] Attached = { "TranslucentTB" };
+        /// 退出了、却没能重新打开的软件名，空 = 没有
+        public static string Lost = "";
+
+        static List<Tuple<string, string, string>> Detach()
+        {
+            var l = new List<Tuple<string, string, string>>(); Lost = ""; int me = Process.GetCurrentProcess().SessionId;
+            foreach (var n in Attached) foreach (var p in Process.GetProcessesByName(n)) try
+                    {
+                        if (p.SessionId != me) continue; var w = Running.Proc((uint)p.Id); if (!l.Any(x => x.Item1 == n)) l.Add(Tuple.Create(n, w.Item1, w.Item2));
+                        Running.AskQuit((uint)p.Id); if (!p.WaitForExit(2500)) { p.Kill(); p.WaitForExit(2000); }
+                    }
+                    catch (Exception e) { App.Log(e); }
+            return l;
+        }
+        static void Attach(List<Tuple<string, string, string>> l)
+        {
+            if (l.Count == 0) return; Thread.Sleep(3000); // 任务栏刚回来还没画完，等一下再挂
+            foreach (var x in l) try { if (Process.GetProcessesByName(x.Item1).Length > 0) continue; if (x.Item3 != null) Process.Start("explorer.exe", "shell:AppsFolder\\" + x.Item3); else Process.Start(x.Item2); }
+                catch (Exception e) { App.Log(e); Lost = x.Item1; }
+        }
+
         /// 返回没删掉的文件数，0 = 全部清干净
         public static int Run()
         {
+            var apps = Detach();
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), dir = Path.Combine(local, @"Microsoft\Windows\Explorer"); int left = -1;
             try
             {
@@ -33,7 +58,7 @@ namespace DeskFolder
             finally
             {
                 if (!Wait(() => Tray != IntPtr.Zero, 800)) Process.Start(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")); // 无论如何都把任务栏带回来
-                Wait(() => Tray != IntPtr.Zero, 10000);
+                Wait(() => Tray != IntPtr.Zero, 10000); Attach(apps);
             }
             return left;
         }

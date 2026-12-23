@@ -15,8 +15,9 @@ namespace DeskFolder
     class Stage : Grid
     {
         public static readonly string[][] Styles = {
-            new[]{"bubble","水泡","从点的图标里冒出来，鼓一下再定住"}, new[]{"jelly","果冻","原地弹出来，上下晃两下"}, new[]{"ripple","涟漪","从点的位置一圈圈荡开"},
-            new[]{"drawer","抽屉","从任务栏里拉出来"}, new[]{"slide","上滑","轻轻滑上来，最安静"}, new[]{"zoom","缩放","由小变大淡入"}, new[]{"none","无动画","直接出现"} };
+            new[]{"bubble","水泡","从点的图标里冒出来，鼓一下再定住。","Bubble","Rises out of the icon you click, swells, then settles."}, new[]{"jelly","果冻","原地弹出来，上下晃两下。","Jelly","Pops up in place and wobbles."}, new[]{"ripple","涟漪","从点的位置一圈圈荡开。","Ripple","Spreads out in a ring from where you click."},
+            new[]{"drawer","抽屉","从任务栏里拉出来。","Drawer","Pulls up out of the taskbar."}, new[]{"slide","上滑","轻轻滑上来，最安静。","Slide","Glides up gently. The quietest one."}, new[]{"zoom","缩放","由小变大淡入。","Zoom","Grows and fades in."}, new[]{"none","无动画","直接出现。","None","Just appears."} };
+        public static string Label(string[] a) => a[L.En ? 3 : 1]; public static string Note(string[] a) => a[L.En ? 4 : 2];
         public const double Radius = 12, Edge = 44;
 
         readonly Border _shadow = new Border { IsHitTestVisible = false }; readonly Image _glass = new Image { Stretch = Stretch.Fill, IsHitTestVisible = false }; readonly Rectangle _tint = new Rectangle();
