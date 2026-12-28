@@ -31,6 +31,7 @@ namespace DeskFolder
             };
         }
 
+        public void Notify(string text) => _icon.ShowBalloonTip(6000, L.AppName, text, WF.ToolTipIcon.Info);
         public void Relabel() => News();
 
         /// 有新消息时图标上亮红点，鼠标停上去写着是谁
@@ -62,6 +63,8 @@ namespace DeskFolder
             var sets = App.Store.Cats.SelectMany(c => c.Items).Where(i => i.Set != null).ToList(); foreach (var i in sets) Add(T("启动  ", "Start  ") + i.Name, () => App.Current.StartSet(i)); if (sets.Count > 0) Line();
             foreach (var c in App.Store.Cats.ToList()) Add(c.Name, () => App.Current.OpenCategory(c, at));
             Line();
+            foreach (var mode in App.Store.Modes)
+                Add(T("切换到 ", "Switch to ") + (string)mode.Attribute("name"), () => App.Current.UseMode(mode));
             var vis = Native.DesktopIconsVisible;
             var hide = Add(T("隐藏桌面图标", "Hide desktop icons"), () => Native.ShowDesktopIcons(vis == false)); hide.IsChecked = vis == false; hide.IsEnabled = vis != null;
             var tuck = Add(T("运行中的软件收进文件夹", "Keep running apps in folders"), () => { App.Current.SetTuck(!App.Store.Tuck); App.Current.SettingsChanged(); }); tuck.IsChecked = App.Store.Tuck;
@@ -95,7 +98,7 @@ namespace DeskFolder
         public static string NewPath => New;
         static bool Local
         {
-            get { try { return File.Exists(New) && !string.Equals(New, Exe, StringComparison.OrdinalIgnoreCase) && File.GetLastWriteTimeUtc(New) > File.GetLastWriteTimeUtc(Exe) && !File.ReadAllBytes(New).SequenceEqual(File.ReadAllBytes(Exe)); } catch { return false; } }
+            get { try { return File.Exists(New) && !string.Equals(New, Exe, StringComparison.OrdinalIgnoreCase) && File.GetLastWriteTimeUtc(New) > File.GetLastWriteTimeUtc(Exe) && AssemblyName.GetAssemblyName(New).Version > Assembly.GetExecutingAssembly().GetName().Version; } catch { return false; } }
         }
         /// 「新版」文件夹里有，或者 GitHub 上查到了
         public static bool Ready => Local || Online.Ready;
@@ -107,16 +110,73 @@ namespace DeskFolder
             try
             {
                 if (!Local) await Online.Download();
+                var candidate = AssemblyName.GetAssemblyName(New);
+                var current = Assembly.GetExecutingAssembly().GetName();
+                if (candidate.Name != current.Name || candidate.Version <= current.Version) throw new InvalidDataException(New);
                 if (File.Exists(Old)) File.Delete(Old);
                 File.Move(Exe, Old); // 正在运行的程序不能覆盖，但可以改名
                 try { File.Copy(New, Exe); } catch { if (File.Exists(Exe)) File.Delete(Exe); File.Move(Old, Exe); throw; }
+                try { File.WriteAllText(Pending, candidate.Version.ToString()); }
+                catch { File.Delete(Exe); File.Move(Old, Exe); throw; }
                 Restart = true; App.Current.Shutdown();
             }
             catch (Exception e) { App.Log(e); MessageBox.Show(T("更新没成功，还在用原来的版本。\n", "The update didn't go through. You're still on the old version.\n") + e.Message, L.AppName); }
             finally { _going = false; }
         }
 
-        public static void Clean() { try { if (File.Exists(Old)) File.Delete(Old); } catch { } }
+        /// 直接双击「新版」文件夹里的 exe：请正在运行的那份退出，把自己换上去再打开。版本号变小也能换，更新按钮不行
+        public static bool FromNewFolder()
+        {
+            string dir = Path.GetDirectoryName(Exe), home = Path.GetDirectoryName(dir); if (Path.GetFileName(dir) != "新版" || home == null) return false;
+            string to = Path.Combine(home, "DeskFolder.exe"), old = to + ".old"; if (!File.Exists(to)) return false;
+            try
+            {
+                using (var m = new System.Threading.Mutex(false, "Local\\" + Program.Pipe))
+                {
+                    bool mine; try { mine = m.WaitOne(0); } catch (System.Threading.AbandonedMutexException) { mine = true; }
+                    if (!mine) { Program.Send("0\n0\n0\n--quit"); try { mine = m.WaitOne(15000); } catch (System.Threading.AbandonedMutexException) { mine = true; } }
+                    if (!mine) throw new IOException(T("正在运行的那份没有退出。请先从托盘图标里退出，再试一次。", "The running copy didn't quit. Quit it from the tray icon and try again."));
+                    try
+                    {
+                        for (int n = 0; ; n++) try { if (File.Exists(old)) File.Delete(old); File.Move(to, old); break; } catch (Exception e) when (n < 20 && (e is IOException || e is UnauthorizedAccessException)) { System.Threading.Thread.Sleep(250); } // 进程刚退，文件可能还占着一会儿
+                        try { File.Copy(Exe, to); File.WriteAllText(to + ".pending", Online.Short(Online.Now)); } catch { if (File.Exists(to)) File.Delete(to); File.Move(old, to); throw; }
+                    }
+                    finally { m.ReleaseMutex(); }
+                }
+                System.Diagnostics.Process.Start(to, "--updated");
+            }
+            catch (Exception e) { MessageBox.Show(T("没换成，还是原来的版本。\n", "Nothing was changed.\n") + e.Message, L.AppName); }
+            return true;
+        }
+
+        static string Pending => Exe + ".pending";
+        public static bool PendingUpdate => File.Exists(Pending) && File.Exists(Old);
+        public static void Confirm()
+        {
+            try
+            {
+                if (File.Exists(Pending)) File.Delete(Pending);
+                if (File.Exists(Old)) File.Delete(Old);
+            }
+            catch (Exception e) { App.Log(e); }
+        }
+
+        public static bool Rollback()
+        {
+            return RestorePrevious(Exe);
+        }
+
+        internal static bool RestorePrevious(string exe)
+        {
+            string old = exe + ".old", pending = exe + ".pending";
+            if (!File.Exists(old) || !File.Exists(pending)) return false;
+            string failed = exe + ".failed-" + Guid.NewGuid().ToString("N");
+            File.Move(exe, failed);
+            try { File.Move(old, exe); }
+            catch { File.Move(failed, exe); throw; }
+            File.Delete(pending);
+            return true;
+        }
         public static string ExePath => Exe;
     }
 }

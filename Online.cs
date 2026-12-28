@@ -13,7 +13,7 @@ namespace DeskFolder
     /// 从 GitHub 的发布页看有没有新版。只读公开信息，不上传任何东西
     static class Online
     {
-        public const string Repo = "Syotm/Test";
+        public const string Repo = "Syotm/DeskFolder";
         const string Api = "https://api.github.com/repos/" + Repo + "/releases/latest";
         public const string Page = "https://github.com/" + Repo;
         class Hit { public Version V; public string Url, Sha; public long Size; }
@@ -51,7 +51,7 @@ namespace DeskFolder
         public static Task Download() => Task.Run(() =>
         {
             var h = _hit; string to = Updater.NewPath, tmp = to + ".part"; Directory.CreateDirectory(Path.GetDirectoryName(to));
-            if (!new Uri(h.Url).Host.EndsWith("github.com", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException(h.Url);
+            if (h == null || h.Sha == null || !h.Url.StartsWith("https://github.com/" + Repo + "/releases/download/", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException(L.T("无法验证更新来源或校验值。", "Unable to verify the update source or checksum."));
             using (var a = Ask(h.Url, 60000).GetResponse()) using (var i = a.GetResponseStream()) using (var o = File.Create(tmp)) i.CopyTo(o);
             bool ok = new FileInfo(tmp).Length == h.Size;
             if (ok && h.Sha != null) using (var x = SHA256.Create()) using (var f = File.OpenRead(tmp)) ok = string.Equals(string.Concat(x.ComputeHash(f).Select(b => b.ToString("x2"))), h.Sha, StringComparison.OrdinalIgnoreCase);

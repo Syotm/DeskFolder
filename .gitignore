@@ -8,3 +8,4 @@ obj/
 data/
 任务栏图标/
 新版/
+__pycache__/

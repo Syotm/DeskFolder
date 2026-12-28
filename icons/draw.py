@@ -41,22 +41,11 @@ def svg(n,small):
     if 'cut2' in d: cut+=f'<g fill="{d["ink"]}">{d["cut2"]}</g>'
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{a}"/><stop offset="1" stop-color="{b}"/></linearGradient>{fx}</defs>
 <path d="{TILE}" fill="url(#g)"/>{edge}<g transform="translate(128,128) scale({sc}) translate(-128,-128)"><g fill="#fff" stroke="#fff" opacity="{bo}">{back}</g>{shade}<g fill="#fff" stroke="#fff">{d['front']}</g>{cut}</g></svg>'''
-def app(small):
-    # 软件自己的标志：三张分类色的卡片插在一个毛玻璃口袋里
-    cards=lambda:'<rect x="50" y="70" width="78" height="110" rx="19" fill="#7A52F0" transform="rotate(-11 89 125)"/><rect x="128" y="70" width="78" height="110" rx="19" fill="#1FB262" transform="rotate(11 167 125)"/><rect x="87" y="46" width="82" height="124" rx="20" fill="#FF6467"/>'
-    pk='M70 112C108 122 148 122 186 112a24 24 0 0 1 30 23v43a30 30 0 0 1-30 30H70a30 30 0 0 1-30-30v-43a24 24 0 0 1 30-23z'
-    sd=5 if small else 9
-    return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#D5DDEB"/></linearGradient>
-<clipPath id="p"><path d="{pk}"/></clipPath><filter id="s" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="{sd}"/></filter>
-<linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3D86FF" stop-opacity=".5"/><stop offset="1" stop-color="#1657E0" stop-opacity=".94"/></linearGradient>
-<linearGradient id="e" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset=".35" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#fff" stop-opacity=".15"/></linearGradient></defs>
-<path d="{TILE}" fill="url(#g)"/><path d="{squircle(128,116)}" fill="none" stroke="#8C9AB5" stroke-opacity=".55" stroke-width="{7 if small else 3}"/>
-<g transform="translate(128,128) scale({1.08 if small else 1}) translate(-128,-128)">{cards()}<g clip-path="url(#p)"><rect width="256" height="256" fill="#EEF2F8"/><g filter="url(#s)">{cards()}</g><path d="{pk}" fill="url(#w)"/></g>
-{'' if small else f'<path d="{pk}" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="2.5"/>'}</g></svg>'''
 S=[16,20,24,30,32,36,40,48,60,64,72,96,128,256]
 os.makedirs('out',exist_ok=True)
-for n in list(I)+['app']:
-    f=app if n=='app' else (lambda s,n=n:svg(n,s))
+# 软件标志 app.ico 和 tray.ico 由 logos.py 画
+for n in list(I):
+    f=lambda s,n=n:svg(n,s)
     open(f'out/{n}.svg','w').write(f(False)); open(f'out/{n}-small.svg','w').write(f(True)); P=[]
     for s in S:
         P.append(subprocess.run(['rsvg-convert','-w',str(s),'-h',str(s),f'out/{n}{"-small" if s<=40 else ""}.svg'],capture_output=True,check=True).stdout)

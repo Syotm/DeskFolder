@@ -20,7 +20,7 @@ namespace DeskFolder
         public static string Label(string[] a) => a[L.En ? 3 : 1]; public static string Note(string[] a) => a[L.En ? 4 : 2];
         public const double Radius = 12, Edge = 44;
 
-        readonly Border _shadow = new Border { IsHitTestVisible = false }; readonly Image _glass = new Image { Stretch = Stretch.Fill, IsHitTestVisible = false }; readonly Rectangle _tint = new Rectangle();
+        readonly Shade _shadow = new Shade { IsHitTestVisible = false }; readonly Image _glass = new Image { Stretch = Stretch.Fill, IsHitTestVisible = false }; readonly Rectangle _tint = new Rectangle();
         readonly Grid _host = new Grid(); readonly Path _line = new Path { StrokeThickness = 1, IsHitTestVisible = false }, _gloss = new Path { IsHitTestVisible = false }; readonly Ellipse _shine = new Ellipse { IsHitTestVisible = false }, _ring = new Ellipse { StrokeThickness = 2, IsHitTestVisible = false };
         readonly RectangleGeometry _shape = new RectangleGeometry(); readonly ScaleTransform _sc = new ScaleTransform(); readonly TranslateTransform _tr = new TranslateTransform();
         Rect _p; Point _o; double _blur = 1; string _style; bool _open; Action _done; readonly Stopwatch _clock = new Stopwatch(); bool _running; double _t, _last;
@@ -29,13 +29,12 @@ namespace DeskFolder
         {
             ClipToBounds = false; _host.Children.Add(content);
             _host.RenderTransform = new TransformGroup { Children = { _sc, _tr } };
-            foreach (FrameworkElement e in new FrameworkElement[] { _shadow, _glass, _host, _shine, _ring }) { e.HorizontalAlignment = HorizontalAlignment.Left; e.VerticalAlignment = VerticalAlignment.Top; }
+            foreach (FrameworkElement e in new FrameworkElement[] { _glass, _host, _shine, _ring }) { e.HorizontalAlignment = HorizontalAlignment.Left; e.VerticalAlignment = VerticalAlignment.Top; }
             _tint.Clip = _shape; _line.Data = _shape; _gloss.Data = _shape; _line.SetResourceReference(Shape.StrokeProperty, "Line");
             // 水泡边缘：中间清透，越靠边越亮，带一点青到粉的虹彩
             _gloss.Fill = new RadialGradientBrush { GradientStops = { new GradientStop(Color.FromArgb(0, 255, 255, 255), .74), new GradientStop(Color.FromArgb(34, 150, 225, 255), .87), new GradientStop(Color.FromArgb(70, 255, 185, 225), .95), new GradientStop(Color.FromArgb(150, 235, 250, 255), 1) } };
             _gloss.Stroke = new LinearGradientBrush(Color.FromArgb(230, 255, 255, 255), Color.FromArgb(60, 170, 220, 255), 70); _gloss.StrokeThickness = 1.6;
             _shine.Fill = new RadialGradientBrush(Color.FromArgb(235, 255, 255, 255), Color.FromArgb(0, 255, 255, 255)); _shine.RenderTransformOrigin = new Point(.5, .5); _shine.RenderTransform = new RotateTransform(-28); _ring.Stroke = new SolidColorBrush(Color.FromArgb(150, 255, 255, 255)); _ring.Opacity = _shine.Opacity = _gloss.Opacity = 0;
-            _shadow.Background = Brushes.Black; _shadow.CornerRadius = new CornerRadius(Radius); _shadow.Effect = new DropShadowEffect { BlurRadius = 26, ShadowDepth = 5, Direction = 270, Opacity = .5, Color = Colors.Black };
             foreach (var e in new UIElement[] { _shadow, new Grid { Children = { _glass }, Clip = _shape, IsHitTestVisible = false }, _tint, _host, _line, _gloss, _shine, _ring }) Children.Add(e);
         }
 
@@ -50,17 +49,20 @@ namespace DeskFolder
         /// 全部以窗口内坐标（dip）给出。screen 是背景图对应的屏幕范围
         public void Layout(Rect panel, Point origin, Rect screen)
         {
-            _p = panel; _o = origin; _host.Width = _shadow.Width = panel.Width; _host.Height = _shadow.Height = panel.Height; _host.Margin = _shadow.Margin = new Thickness(panel.X, panel.Y, 0, 0);
+            _p = panel; _o = origin; _host.Width = panel.Width; _host.Height = panel.Height; _host.Margin = new Thickness(panel.X, panel.Y, 0, 0);
             _glass.Width = screen.Width; _glass.Height = screen.Height; _glass.Margin = new Thickness(screen.X, screen.Y, -screen.Width, -screen.Height);
-            var inner = new RectangleGeometry(new Rect(0, 0, panel.Width, panel.Height), Radius, Radius); _shadow.Clip = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(-Edge, -Edge, panel.Width + 2 * Edge, panel.Height + 2 * Edge)), inner); // 阴影只画在面板外面，玻璃才透
+            _shadow.At = panel;
             if (!_running) Rest();
         }
 
+        public bool HasBackdrop => _glass.Source != null;
+        public ImageSource ImageData => _glass.Source;
         public ImageSource Backdrop { set => _glass.Source = value; }
 
         void Set(Rect r, double radius) { _shape.Rect = r; _shape.RadiusX = _shape.RadiusY = Math.Max(0, Math.Min(radius, Math.Min(r.Width, r.Height) / 2)); }
         void Rest()
         {
+            if (_follow != null) { _follow(0); _follow = null; _shadow.At = _p; }
             Set(_p, Radius); _sc.ScaleX = _sc.ScaleY = 1; _tr.X = _tr.Y = 0; _host.Opacity = _shadow.Opacity = 1; Opacity = 1; Clip = _host.Clip = null; _gloss.Opacity = _shine.Opacity = _ring.Opacity = 0; _host.IsHitTestVisible = true;
         }
 
@@ -70,11 +72,55 @@ namespace DeskFolder
             if (style == "none") { Finish(); return; }
             _running = true; _clock.Reset(); _t = _last = 0; Frame(0); CompositionTarget.Rendering += Tick;
         }
+        /// 换分类时面板高度变了：从原来的样子平滑过渡。只移动画面，不重新排版。follow 收到画面这一刻偏移了多少，让底下那一排留在原地
+        Rect _was; Action<double> _follow; const string Morphing = "morph";
+        public Rect Shown => _shape.Rect;
+        public bool CanMorph => !_running || _style == Morphing;
+        public void Morph(Rect was, Action<double> follow)
+        {
+            Stop(); if (Math.Abs(was.Height - _p.Height) < 1) { Rest(); return; }
+            Rest(); _follow = follow; _was = was; _style = Morphing; _open = true; _done = null; _running = true; _clock.Reset(); _t = _last = 0; Frame(0); CompositionTarget.Rendering += Tick;
+        }
+        /// Windows 11 里已经在屏幕上的东西换位置用的曲线：起步顺，收尾慢
+        public static readonly System.Windows.Media.Animation.KeySpline Glide = new System.Windows.Media.Animation.KeySpline(.45, .45, 0, 1);
+        void Morph(double t)
+        {
+            double q = Glide.GetSplineProgress(Clamp(t)), top = Mix(_was.Y, _p.Y, q), end = Mix(_was.Bottom, _p.Bottom, q); var r = new Rect(_p.X, top, _p.Width, Math.Max(1, end - top)); Set(r, Radius);
+            double dy = top - _p.Y; _tr.Y = dy; _host.Clip = new RectangleGeometry(new Rect(0, 0, _p.Width, r.Height)); // 搜索框跟着上边走，分类那一排不动
+            _shadow.At = r; _follow(dy);
+        }
+
+        /// 面板外面的一圈阴影，用渐变直接画出来。只画在面板外面，玻璃才透；大小变化时也只是重画几块渐变，不用做模糊
+        class Shade : FrameworkElement
+        {
+            const double In = Radius, Far = 26, Down_ = 5; Rect _at; public Rect At { get => _at; set { if (_at == value) return; _at = value; InvalidateVisual(); } }
+            static readonly double[] Level = { .46, .42, .36, .25, .16, .09, .034, .01, 0 }, Dist = { -12, -8, -5, 0, 4, 8, 13, 18, 26 };
+            static GradientStopCollection Stops() { var g = new GradientStopCollection(); for (int i = 0; i < Level.Length; i++) g.Add(new GradientStop(Color.FromArgb((byte)Math.Round(255 * Level[i]), 0, 0, 0), (Dist[i] + In) / (In + Far))); return g; }
+            static T Ice<T>(T b) where T : Brush { b.Freeze(); return b; }
+            static readonly Brush Up = Ice(new LinearGradientBrush(Stops(), new Point(0, 1), new Point(0, 0))), Down = Ice(new LinearGradientBrush(Stops(), new Point(0, 0), new Point(0, 1))), Left = Ice(new LinearGradientBrush(Stops(), new Point(1, 0), new Point(0, 0))), Right = Ice(new LinearGradientBrush(Stops(), new Point(0, 0), new Point(1, 0)));
+            static Brush Corner(double x, double y) => Ice(new RadialGradientBrush(Stops()) { Center = new Point(x, y), GradientOrigin = new Point(x, y), RadiusX = 1, RadiusY = 1 });
+            static readonly Brush TL = Corner(1, 1), TR = Corner(0, 1), BL = Corner(1, 0), BR = Corner(0, 0);
+            protected override void OnRender(DrawingContext d)
+            {
+                if (_at.Width < 2 * In || _at.Height < 2 * In) return; double n = In + Far, l = _at.X + In, r = _at.Right - In, t = _at.Y + Down_ + In, b = _at.Bottom + Down_ - In;
+                d.PushClip(new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(_at.X - Edge, _at.Y - Edge, _at.Width + 2 * Edge, _at.Height + 2 * Edge)), new RectangleGeometry(_at, Radius, Radius)));
+                d.DrawRectangle(Up, null, new Rect(l, t - n, r - l, n)); d.DrawRectangle(Down, null, new Rect(l, b, r - l, n)); d.DrawRectangle(Left, null, new Rect(l - n, t, n, b - t)); d.DrawRectangle(Right, null, new Rect(r, t, n, b - t));
+                d.DrawRectangle(TL, null, new Rect(l - n, t - n, n, n)); d.DrawRectangle(TR, null, new Rect(r, t - n, n, n)); d.DrawRectangle(BL, null, new Rect(l - n, b, n, n)); d.DrawRectangle(BR, null, new Rect(r, b, n, n)); d.Pop();
+            }
+        }
+
         public void Stop() { if (!_running) return; CompositionTarget.Rendering -= Tick; _running = false; _done = null; }
-        void Finish() { var d = _done; _done = null; if (_open) Rest(); else Opacity = 0; d?.Invoke(); }
+        void Finish() { var d = _done; _done = null; if (_open) { Rest(); Seal(); } else Opacity = 0; d?.Invoke(); }
+        /// 动画停下后把整块画面再画两遍：机器忙的时候最后一帧可能没送到屏幕上，留下半圆的边或者缺阴影
+        System.Windows.Threading.DispatcherTimer _seal; int _left;
+        void Seal()
+        {
+            if (_seal == null) { _seal = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) }; _seal.Tick += (s, e) => { if (_running || _left-- <= 0) { _seal.Stop(); if (!_running) _host.Opacity = 1; return; } _host.Opacity = _left % 2 == 1 ? .999 : 1; _shadow.InvalidateVisual(); }; }
+            _left = 2; _seal.Stop(); _seal.Start();
+        }
 
         /// 所有动画同一个时长：弹出 480 毫秒，收起 200 毫秒，再按设置里的速度快慢
-        double Length => (_open ? 480 : 200) * 100.0 / App.Store.Speed;
+        double Length => (_style == Morphing ? 300 : _open ? 480 : 200) * 100.0 / App.Store.Speed;
         void Tick(object s, EventArgs e)
         {
             // 画出第一帧才开始计时；某一帧卡得太久也最多走五分之一，不会直接跳到结尾
@@ -100,6 +146,7 @@ namespace DeskFolder
         {
             switch (_style)
             {
+                case Morphing: Morph(t); break;
                 case "bubble": Bubble(t); break;
                 case "jelly":
                     if (_open)

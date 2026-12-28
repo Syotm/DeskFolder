@@ -15,7 +15,7 @@ namespace DeskFolder
 
         public GuideWindow()
         {
-            App.Current.ApplyTheme(); Ui.Base(this); Ui.DarkTitle(this); Title = L.AppName; Width = 560; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterScreen; SetResourceReference(BackgroundProperty, "Page"); Icon = Ui.Ico(System.IO.Path.Combine(Store.IconDir, "app.ico"), 32);
+            App.Current.ApplyTheme(); Ui.Base(this); Ui.DarkTitle(this); Title = L.AppName; Width = 560; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterScreen; SetResourceReference(BackgroundProperty, "Page"); Icon = Ui.Ico(Store.LogoPath, 32);
             _back = Ui.Button(T("上一步", "Back"), () => Go(_at - 1), true); _back.Margin = new Thickness(0, 0, 8, 0); _next = Ui.Button("", () => { if (_at < 2) Go(_at + 1); else Close(); }, true); _next.SetResourceReference(BackgroundProperty, "Accent"); _next.Foreground = Brushes.White; _next.IsDefault = true; _next.MinWidth = 90;
             var foot = new Grid { Margin = new Thickness(0, 20, 0, 0), Children = { _dots, new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { _back, _next } } } };
             Content = new StackPanel { Margin = new Thickness(32, 28, 32, 26), Children = { new Border { Height = 340, Child = _body }, foot } }; Go(0);
@@ -43,12 +43,12 @@ namespace DeskFolder
 
         UIElement Pin()
         {
-            var p = Head(T("放到任务栏上", "Put them on the taskbar"), T("Windows 不让软件自己固定图标，这一步得你来点，每个分类做一次。", "Windows doesn't let apps pin their own icons, so this part is up to you. Do it once per category."));
+            var p = Head(T("放到任务栏上", "Put them on the taskbar"), T("Windows 不让软件自己固定图标，这一步得你来点，只要做一次。", "Windows doesn't let apps pin their own icons, so this part is up to you. You only do it once."));
             void Step(int n, UIElement x) { var c = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 12, 0) }; c.SetResourceReference(Border.BackgroundProperty, "Field"); var t = Ui.Text(n.ToString(), 12.5, "Text", true); t.HorizontalAlignment = HorizontalAlignment.Center; t.VerticalAlignment = VerticalAlignment.Center; c.Child = t; DockPanel.SetDock(c, Dock.Left); p.Children.Add(new DockPanel { Margin = new Thickness(0, 0, 0, 16), Children = { c, x } }); }
             var open = Ui.Button(T("打开图标文件夹", "Open icon folder"), () => Process.Start("explorer.exe", "\"" + Store.TaskbarDir + "\""), true); open.HorizontalAlignment = HorizontalAlignment.Left; Step(1, open);
             UIElement Line(string s) { var t = Ui.Text(s, 14); t.LineHeight = 22; t.VerticalAlignment = VerticalAlignment.Center; return t; }
-            Step(2, Line(T("右键一个分类图标，选「固定到任务栏」。看不到的话，先点「显示更多选项」。", "Right-click a category icon and choose \"Pin to taskbar\". If it isn't there, click \"Show more options\" first.")));
-            Step(3, Line(T("以后点任务栏上的图标，里面的软件就弹出来，双击打开。", "From then on, click an icon on the taskbar and its apps pop up. Double-click one to open it.")));
+            Step(2, Line(T("右键「" + L.AppName + "」，选「固定到任务栏」。看不到的话，先点「显示更多选项」。", "Right-click \"" + L.AppName + "\" and choose \"Pin to taskbar\". If it isn't there, click \"Show more options\" first.")));
+            Step(3, Line(T("点一下这个按钮，所有分类就弹出来。想让某个分类单独占一个图标，也可以把它固定上去。", "Click that button and all your categories pop up. You can pin single categories as well if you like.")));
             return p;
         }
 

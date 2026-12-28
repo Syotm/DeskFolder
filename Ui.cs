@@ -54,13 +54,13 @@ namespace DeskFolder
             catch { return null; }
         }
 
-        public static string Ask(Window owner, string title, string value, string ok)
+        public static string Ask(Window owner, string title, string value, string ok, bool blank = false)
         {
             var w = new Window { Title = title, Width = 340, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Topmost = true, WindowStartupLocation = WindowStartupLocation.CenterScreen };
             if (owner != null && owner.IsVisible) { w.Owner = owner; w.WindowStartupLocation = WindowStartupLocation.CenterOwner; }
             Base(w); w.SetResourceReference(Control.BackgroundProperty, "Page"); DarkTitle(w);
             var t = new TextBox { Text = value, Style = S("Input"), Padding = new Thickness(8, 7, 8, 7) }; string r = null;
-            void Done() { if (t.Text.Trim() != "") { r = t.Text.Trim(); w.Close(); } }
+            void Done() { if (blank || t.Text.Trim() != "") { r = t.Text.Trim(); w.Close(); } }
             var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
             var no = Button(T("取消", "Cancel"), w.Close, true); no.IsCancel = true; no.Margin = new Thickness(0, 0, 8, 0);
             var yes = Button(ok, Done, true); yes.IsDefault = true;

@@ -165,6 +165,12 @@ namespace DeskFolder
         }
 
         /// 用户自己的图片：等比缩放到正方形里
+        /// 软件自带的图标，取最接近的尺寸
+        public static BitmapSource Embedded(string name, int px)
+        {
+            using (var r = typeof(Glyph).Assembly.GetManifestResourceStream(name)) { var d = BitmapDecoder.Create(r, BitmapCreateOptions.None, BitmapCacheOption.OnLoad); return d.Frames.OrderBy(f => f.PixelWidth).FirstOrDefault(f => f.PixelWidth >= px) ?? d.Frames.OrderBy(f => f.PixelWidth).Last(); }
+        }
+
         public static BitmapSource Fit(BitmapSource src, int n)
         {
             double k = n / (double)Math.Max(src.PixelWidth, src.PixelHeight), w = src.PixelWidth * k, h = src.PixelHeight * k; var v = new DrawingVisual(); RenderOptions.SetBitmapScalingMode(v, BitmapScalingMode.HighQuality);

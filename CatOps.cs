@@ -25,7 +25,7 @@ namespace DeskFolder
         public static Category New(Window owner)
         {
             var n = Ui.Ask(owner, T("新建分类", "New category"), "", T("下一步", "Next")); if (n == null) return null; n = Safe(n); if (!NameOk(n, null)) return null;
-            string id = "c" + DateTime.Now.ToString("yyMMddHHmmss"); var c = new Category { Id = id, Name = n, Icon = id + ".ico" };
+            string id = "c" + Guid.NewGuid().ToString("N"); var c = new Category { Id = id, Name = n, Icon = id + ".ico" };
             var p = IconPicker.Ask(n, Glyph.Suggest(n)); if (p == null) return null;
             int at = St.Cats.IndexOf(St.Fallback); if (at != St.Cats.Count - 1) at = St.Cats.Count; // 「其他」在最后就插在它前面
             St.Cats.Insert(at, c); St.SetIcon(c, p.Look, p.Picture); St.WriteTaskbarLinks(); App.Current.Changed();
@@ -55,7 +55,7 @@ namespace DeskFolder
             if (MessageBox.Show(msg, App_, MessageBoxButton.OKCancel) != MessageBoxResult.OK) return false;
             to.Items.AddRange(c.Items); St.Cats.Remove(c); St.Rules.RemoveAll(r => r.To == c.Id); St.Save();
             try { File.Delete(Lnk(c)); } catch { }
-            if (c.Look != null) try { File.Delete(St.IconPath(c)); } catch { }
+            // Keep the previous icon for undo and rotated backups.
             App.Current.Changed(); return true;
         }
 
@@ -85,19 +85,45 @@ namespace DeskFolder
         public static bool EditSet(Window owner, Category to, Item set, List<Item> pick)
         {
             var w = Dialog(owner, set == null ? T("新建启动组", "New launch set") : T("编辑启动组", "Edit launch set"), 440); bool ok = false; if (to == null || !St.Cats.Contains(to)) to = St.Fallback;
-            var on = new HashSet<string>(set?.Set ?? pick?.Where(i => i.Set == null).Select(i => i.Path) ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+            var order = set?.Set ?? pick?.Where(i => i.Set == null).Select(i => i.Id).ToList() ?? new List<string>();
             var name = new TextBox { Style = Ui.S("Input"), Padding = new Thickness(8, 7, 8, 7), Text = set?.Name ?? "" }; var tip = Ui.Text(T("起个名字，比如「上班」。双击它，下面勾上的会一起打开。", "Give it a name, like \"Work day\". Double-clicking it opens everything ticked below."), 12.5, "Sub"); tip.LineHeight = 19; tip.Margin = new Thickness(0, 0, 0, 10);
-            var list = new StackPanel(); var boxes = new List<CheckBox>();
-            foreach (var c in St.Cats)
+            var list = new StackPanel();
+            var boxes = new List<CheckBox>();
+            var delay = new TextBox { Style = Ui.S("Input"), Text = (set?.Delay ?? 600).ToString(), Margin = new Thickness(0,6,0,6) };
+            void Rebuild()
             {
-                var l = c.Items.Where(i => i.Set == null).ToList(); if (l.Count == 0) continue; var h = Ui.Text(c.Name, 12, "Sub"); h.Margin = new Thickness(0, 10, 0, 2); list.Children.Add(h);
-                foreach (var i in l) { var t = Ui.Text(i.Name, 13); t.TextWrapping = TextWrapping.NoWrap; t.TextTrimming = TextTrimming.CharacterEllipsis; var b = new CheckBox { Style = Ui.S("Tick"), Content = t, Tag = i.Path, IsChecked = on.Contains(i.Path) }; boxes.Add(b); list.Children.Add(b); }
+                foreach (DockPanel old in list.Children) old.Children.Clear();
+                list.Children.Clear();
+                foreach (var b in boxes)
+                {
+                    var row = new DockPanel { Margin = new Thickness(0,2,0,2) };
+                    void Move(int by)
+                    {
+                        int k = boxes.IndexOf(b);
+                        if (k+by < 0 || k+by >= boxes.Count) return;
+                        boxes.RemoveAt(k); boxes.Insert(k+by,b); Rebuild(); b.BringIntoView();
+                    }
+                    foreach (var step in new[] {1,-1})
+                    {
+                        var btn = Ui.Button(step == 1 ? "↓" : "↑", () => Move(step));
+                        DockPanel.SetDock(btn,Dock.Right); row.Children.Add(btn);
+                    }
+                    row.Children.Add(b); list.Children.Add(row);
+                }
             }
-            var scroll = new ScrollViewer { Height = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = list, Margin = new Thickness(0, 6, 0, 0) };
-            var row = Buttons(w, T("保存", "Save"), () => { if (name.Text.Trim() == "") { name.Focus(); return; } if (boxes.All(b => b.IsChecked != true)) return; ok = true; w.Close(); });
-            w.Content = new StackPanel { Margin = new Thickness(20), Children = { tip, name, scroll, row } }; w.Loaded += (s, e) => { w.Activate(); name.Focus(); name.SelectAll(); boxes.FirstOrDefault(b => b.IsChecked == true)?.BringIntoView(); }; w.ShowDialog(); if (!ok) return false;
+            foreach (var i in St.All.Where(x => x.Set == null).OrderBy(x => order.Contains(x.Id) ? order.IndexOf(x.Id) : int.MaxValue))
+            {
+                var t = Ui.Text(i.Name + "  ·  " + St.Cats.First(c => c.Items.Contains(i)).Name);
+                t.TextWrapping = TextWrapping.NoWrap; t.TextTrimming = TextTrimming.CharacterEllipsis;
+                boxes.Add(new CheckBox { Style = Ui.S("Tick"), Content = t, Tag = i.Id, IsChecked = order.Contains(i.Id), ToolTip = i.Path });
+            }
+            Rebuild();
+            var scroll = new ScrollViewer { Height = Math.Min(300, SystemParameters.WorkArea.Height * .36), VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = list };
+            var row = Buttons(w, T("保存", "Save"), () => { if (name.Text.Trim() == "") { name.Focus(); return; } if (boxes.All(b => b.IsChecked != true)) { tip.Text = T("请至少勾选一项。", "Select at least one item."); return; }
+                if (!int.TryParse(delay.Text, out int ms) || ms < 0 || ms > 60000) { delay.Focus(); delay.SelectAll(); return; } ok = true; w.Close(); });
+            w.Content = new StackPanel { Margin = new Thickness(20), Children = { tip, name, scroll, Ui.Text(T("按列表顺序启动，间隔毫秒数（0–60000）", "Launch in list order. Delay in ms (0–60000)"), 12, "Sub"), delay, row } }; w.Loaded += (s, e) => { w.Activate(); name.Focus(); name.SelectAll(); boxes.FirstOrDefault(b => b.IsChecked == true)?.BringIntoView(); }; w.ShowDialog(); if (!ok) return false;
             bool fresh = set == null; if (fresh) { set = St.Add(to, "set:" + DateTime.Now.ToString("yyMMddHHmmssfff"), false); }
-            set.Name = name.Text.Trim(); set.Set = boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToList(); set.Index();
+            set.Delay = int.Parse(delay.Text); set.Name = name.Text.Trim(); set.Set = boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToList(); set.Index();
             if (fresh) { string look = Glyph.Suggest(set.Name); St.SetItemIcon(set, new System.Windows.Media.Imaging.CroppedBitmap(Glyph.Render(look, set.Name, 304, "tile"), new Int32Rect(24, 24, 256, 256))); /* 切掉留白，和别的软件图标一样大 */ } else St.Save();
             App.Current.Changed(); return true;
         }
@@ -122,13 +148,22 @@ namespace DeskFolder
             w.Content = new StackPanel { Margin = new Thickness(20), Children = { tip, scroll, done } }; w.Loaded += (s, e) => w.Activate(); w.ShowDialog();
         }
 
-        static Window Dialog(Window owner, string title, double width)
+        public static bool SaveMode(Window owner)
+        {
+            var name = Ui.Ask(owner, T("保存工作空间", "Save workspace"), St.Active, T("保存", "Save"));
+            if (name == null) return false;
+            if (St.Modes.Any(m => (string)m.Attribute("name") == name) &&
+                MessageBox.Show(T("覆盖已有布局？", "Replace the saved layout?"), name, MessageBoxButton.OKCancel) != MessageBoxResult.OK) return false;
+            St.Remember(name); return true;
+        }
+
+        internal static Window Dialog(Window owner, string title, double width)
         {
             var w = new Window { Title = title, Width = width, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, Topmost = true, WindowStartupLocation = WindowStartupLocation.CenterScreen };
             if (owner != null && owner.IsVisible && owner is SettingsWindow) { w.Owner = owner; w.WindowStartupLocation = WindowStartupLocation.CenterOwner; }
             Ui.Base(w); w.SetResourceReference(Control.BackgroundProperty, "Page"); Ui.DarkTitle(w); return w;
         }
-        static UIElement Buttons(Window w, string yes, Action act)
+        internal static UIElement Buttons(Window w, string yes, Action act)
         {
             var no = Ui.Button(T("取消", "Cancel"), w.Close, true); no.IsCancel = true; no.Margin = new Thickness(0, 0, 8, 0);
             return new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0), Children = { no, Ui.Button(yes, act, true) } };

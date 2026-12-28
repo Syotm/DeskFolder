@@ -18,7 +18,39 @@ namespace DeskFolder
         static string Blank => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "DeskFolder", "blank.ico"); // 放在公共位置，软件挪了地方也不影响
         static RegistryKey Machine => RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, Environment.Is64BitOperatingSystem ? RegistryView.Registry64 : RegistryView.Default);
 
-        public static bool Hidden(string id) { try { using (var m = Machine) using (var k = m.OpenSubKey(Key)) return k?.GetValue(id) != null; } catch (Exception e) { App.Log(e); return false; } }
+        public static bool Hidden(string id) { try { using (var m = Machine) using (var k = m.OpenSubKey(Key)) return IsOurValue(k, id, Blank + ",0"); } catch (Exception e) { App.Log(e); return false; } }
+
+        const string Saved = @"Software\DeskFolder\PreviousValues";
+        static bool IsOurValue(RegistryKey key, string id, string value) =>
+            string.Equals(key?.GetValue(id, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string, value, StringComparison.OrdinalIgnoreCase);
+
+        // Save in the same hive as the setting, retaining both the raw data and its original type.
+        internal static void Change(RegistryKey hive, RegistryKey key, string id, string value, bool on)
+        {
+            bool ours = IsOurValue(key, id, value);
+            if (ours == on) return;
+            using (var saved = hive.CreateSubKey(Saved))
+            {
+                if (on)
+                {
+                    var prior = key.GetValue(id, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                    if (prior == null) saved.DeleteValue(id, false);
+                    else saved.SetValue(id, prior, key.GetValueKind(id));
+                    saved.SetValue(id + ".owned", 1, RegistryValueKind.DWord);
+                    saved.Flush();
+                    key.SetValue(id, value);
+                }
+                else
+                {
+                    if (id == "ShortcutNameTemplate" && saved.GetValue(id + ".owned") == null) return;
+                    var old = saved.GetValue(id, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+                    if (old == null) key.DeleteValue(id, false);
+                    else key.SetValue(id, old, saved.GetValueKind(id));
+                    saved.DeleteValue(id, false);
+                    saved.DeleteValue(id + ".owned", false);
+                }
+            }
+        }
 
         /// 有些优化软件是删掉系统里的 IsShortcut 标记来去箭头的。那种改法不归这里管，只显示状态
         public static bool ArrowGoneAnotherWay { get { try { if (Hidden(Arrow)) return false; using (var k = Registry.ClassesRoot.OpenSubKey("lnkfile")) return k != null && k.GetValue("IsShortcut") == null; } catch { return false; } } }
@@ -39,8 +71,8 @@ namespace DeskFolder
             {
                 using (var m = Machine)
                 {
-                    if (a[2] == "on") { Directory.CreateDirectory(Path.GetDirectoryName(Blank)); File.WriteAllBytes(Blank, Clear()); using (var k = m.CreateSubKey(Key)) k.SetValue(a[1], Blank + ",0"); }
-                    else using (var k = m.OpenSubKey(Key, true)) { k?.DeleteValue(a[1], false); if (k == null || !k.GetValueNames().Any(n => (k.GetValue(n) as string ?? "").StartsWith(Blank, StringComparison.OrdinalIgnoreCase))) try { File.Delete(Blank); } catch { } }
+                    if (a[2] == "on") { Directory.CreateDirectory(Path.GetDirectoryName(Blank)); File.WriteAllBytes(Blank, Clear()); using (var k = m.CreateSubKey(Key)) Change(m, k, a[1], Blank + ",0", true); }
+                    else using (var k = m.OpenSubKey(Key, true)) { if (k != null) Change(m, k, a[1], Blank + ",0", false); if (k == null || !k.GetValueNames().Any(n => (k.GetValue(n) as string ?? "").StartsWith(Blank, StringComparison.OrdinalIgnoreCase))) try { File.Delete(Blank); } catch { } }
                 }
                 return 0;
             }
@@ -64,16 +96,25 @@ namespace DeskFolder
         }
 
         // ---- 「- 快捷方式」后缀：只管当前用户，不要管理员 ----
-        const string Names = @"Software\Microsoft\Windows\CurrentVersion\Explorer\NamingTemplates", Old = @"Software\Microsoft\Windows\CurrentVersion\Explorer";
-        static bool OldWay(RegistryKey k) => k?.GetValue("link") is byte[] b && b.Length > 0 && b.All(x => x == 0); // 网上流传的另一种改法，也认
+        const string Names = @"Software\Microsoft\Windows\CurrentVersion\Explorer\NamingTemplates";
+
+        public static bool ExternalTemplate
+        {
+            get
+            {
+                if (!Plain) return false;
+                try { using (var saved = Registry.CurrentUser.OpenSubKey(Saved)) return saved?.GetValue("ShortcutNameTemplate.owned") == null; }
+                catch { return true; }
+            }
+        }
 
         public static bool Plain
         {
-            get { try { using (var k = Registry.CurrentUser.OpenSubKey(Names)) if (k?.GetValue("ShortcutNameTemplate") != null) return true; using (var k = Registry.CurrentUser.OpenSubKey(Old)) return OldWay(k); } catch { return false; } }
+            get { try { using (var k = Registry.CurrentUser.OpenSubKey(Names)) return IsOurValue(k, "ShortcutNameTemplate", "\"%s.lnk\""); } catch { return false; } }
             set
             {
-                using (var k = Registry.CurrentUser.CreateSubKey(Names)) if (value) k.SetValue("ShortcutNameTemplate", "\"%s.lnk\""); else k.DeleteValue("ShortcutNameTemplate", false);
-                if (!value) using (var k = Registry.CurrentUser.OpenSubKey(Old, true)) if (OldWay(k)) k.DeleteValue("link", false);
+                using (var k = Registry.CurrentUser.CreateSubKey(Names))
+                    Change(Registry.CurrentUser, k, "ShortcutNameTemplate", "\"%s.lnk\"", value);
             }
         }
 

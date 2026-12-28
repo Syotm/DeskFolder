@@ -10,6 +10,9 @@ namespace DeskFolder
 {
     class Item
     {
+        public string Id = Guid.NewGuid().ToString("N"), Alias = "";
+        public long Last;
+        public int Delay = 600;
         public string Name;      // 显示名
         public string Path;      // 实际打开的路径（快捷方式是本软件里的副本，文件/文件夹是原位置）
         public string Source;    // 来自桌面的原始路径；手动添加的为空
@@ -17,17 +20,18 @@ namespace DeskFolder
         public int Uses;         // 打开过几次，「常用」按它排
         public Run Live;         // 正在运行时，对应的软件和窗口；不存档
         public List<string> Set; // 启动组：一次打开的那些东西的路径；普通软件为空
+        public bool Folder;
         public bool Found;       // 搜索时从开始菜单里找到的
         public bool Guest;       // 没有快捷方式、只因为正在运行才显示的
         public string IconKey => Icon ?? Path;
         public string Key;       // 搜索用：小写名字 + 拼音首字母
-        public void Index() { Key = Name.ToLowerInvariant() + " " + Pinyin.Initials(Name); }
+        public void Index() { Key = Finder.Key(Name, Alias); }
     }
 
     class Category { public string Id, Name, Icon, Look; /* Look：自选图标 "图案|颜色"，"file"=自己的图片，空=内置 */ public List<Item> Items = new List<Item>(); }
     class Rule { public string To; public string[] Name, Target; }
 
-    class Store
+    partial class Store
     {
         public static readonly string Root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
         public static readonly string Data = System.IO.Path.Combine(Root, "data");
@@ -59,8 +63,26 @@ namespace DeskFolder
         {
             Directory.CreateDirectory(IconDir); Directory.CreateDirectory(ItemIconDir); Directory.CreateDirectory(LinkDir); Directory.CreateDirectory(TaskbarDir);
             var s = new Store();
-            foreach (var f in new[] { FilePath, FilePath + ".bak" })
-                if (File.Exists(f)) try { s.Read(XDocument.Load(f)); return s; } catch (Exception e) { App.Log(e); s = new Store(); }
+            bool existing = false;
+            foreach (var f in Versions)
+            {
+                if (!File.Exists(f)) continue;
+                existing = true;
+                try
+                {
+                    var doc = ReadXml(f);
+                    if (int.TryParse((string)doc.Root?.Attribute("format"), out int version) && version > 2)
+                        throw new NotSupportedException(T("此配置来自更新版本，请升级软件。", "This configuration requires a newer version."));
+                    s.Read(doc);
+                    s.loaded = doc;
+                    s.recovered = f != FilePath;
+                    s.previous = s.Snapshot();
+                    return s;
+                }
+                catch (NotSupportedException) { throw; }
+                catch (Exception e) { App.Log(e); s = new Store(); }
+            }
+            if (existing) throw new InvalidDataException(T("配置和备份无法读取，已保留原文件。", "No readable configuration. Original files preserved."));
             s.FirstRun = true; s.Defaults(); return s;
         }
 
@@ -83,17 +105,24 @@ namespace DeskFolder
 
         void Read(XDocument d)
         {
+            Validate(d);
+            ReadOptions(d.Root);
             foreach (var c in d.Root.Elements("category"))
             {
                 var cat = new Category { Id = (string)c.Attribute("id"), Name = (string)c.Attribute("name"), Icon = (string)c.Attribute("icon"), Look = (string)c.Attribute("look") };
                 foreach (var i in c.Elements("item"))
                 {
-                    var it = new Item { Name = (string)i.Attribute("name"), Path = Abs((string)i.Attribute("path")), Source = (string)i.Attribute("source"), Icon = i.Attribute("icon") == null ? null : Abs((string)i.Attribute("icon")), Uses = (int?)i.Attribute("uses") ?? 0, Set = i.Element("open") == null ? null : i.Elements("open").Select(x => Abs((string)x.Attribute("path"))).ToList() };
-                    if (it.Icon != null && !File.Exists(it.Icon)) it.Icon = null;
+                    var it = new Item { Name = (string)i.Attribute("name"), Path = Abs((string)i.Attribute("path")), Source = (string)i.Attribute("source"), Icon = i.Attribute("icon") == null ? null : Abs((string)i.Attribute("icon")), Uses = (int?)i.Attribute("uses") ?? 0, Set = i.Element("open") != null || (string)i.Attribute("group") == "1" ? new List<string>() : null };
+                    it.Id = (string)i.Attribute("uid") ?? it.Id;
+                    it.Alias = (string)i.Attribute("alias") ?? "";
+                    it.Last = (long?)i.Attribute("last") ?? 0;
+                    it.Delay = Math.Max(0, Math.Min(60000, (int?)i.Attribute("delay") ?? 600));
+                    if (it.Set != null) it.Set = i.Elements("open").Select(x => (string)x.Attribute("ref") ?? Abs((string)x.Attribute("path"))).ToList();
                     it.Index(); cat.Items.Add(it);
                 }
                 Cats.Add(cat);
             }
+            ResolveMembers();
             L.Code = (string)d.Root.Attribute("lang") ?? "zh"; HotkeyText = (string)d.Root.Attribute("hotkey") ?? Hotkey.Default; int? old = (int?)d.Root.Attribute("glass"); /* 旧版存的是反过来的透明度 */ Solid = Math.Max(0, Math.Min(100, (int?)d.Root.Attribute("solid") ?? (old == null ? 60 : 100 - old.Value)));
             Anim = (string)d.Root.Attribute("anim"); if (!Stage.Styles.Any(s => s[0] == Anim)) Anim = "bubble";
             Speed = Math.Max(50, Math.Min(200, (int?)d.Root.Attribute("speed") ?? 100)); Tuck = (string)d.Root.Attribute("tuck") == "1"; Keys = (string)d.Root.Attribute("keys") == "1"; Check = (string)d.Root.Attribute("check") != "0";
@@ -105,19 +134,23 @@ namespace DeskFolder
 
         // 软件自己的副本存相对路径，整个文件夹搬家也不会断
         static string Abs(string p) => Shell.Virtual(p) ? p : System.IO.Path.IsPathRooted(p) ? p : System.IO.Path.Combine(Data, p);
-        static string Rel(string p) => p.StartsWith(Data + "\\", StringComparison.OrdinalIgnoreCase) ? p.Substring(Data.Length + 1) : p;
+        static string Rel(string p) => (OwnLink(p) || (!Shell.Virtual(p) && Path.IsPathRooted(p) && Owned(p, ItemIconDir))) ? p.Substring(Data.Length + 1) : p;
 
-        public void Save()
+        XDocument Snapshot()
         {
-            var d = new XDocument(new XElement("deskfolder", new XAttribute("lang", L.Code), new XAttribute("hotkey", HotkeyText), new XAttribute("solid", Solid), new XAttribute("anim", Anim), new XAttribute("speed", Speed), Tuck ? new XAttribute("tuck", "1") : null, Keys ? new XAttribute("keys", "1") : null, Check ? null : new XAttribute("check", "0"), new XAttribute("style", Style), new XAttribute("size", Size),
+            var paths = All.ToDictionary(i => i.Id, i => Rel(i.Path));
+            var d = new XDocument(new XElement("deskfolder", new XAttribute("format", 2), new XAttribute("lang", L.Code), new XAttribute("hotkey", HotkeyText), new XAttribute("solid", Solid), new XAttribute("anim", Anim), new XAttribute("speed", Speed), Tuck ? new XAttribute("tuck", "1") : null, Keys ? new XAttribute("keys", "1") : null, Check ? null : new XAttribute("check", "0"), new XAttribute("style", Style), new XAttribute("size", Size),
                 Cats.Select(c => new XElement("category", new XAttribute("id", c.Id), new XAttribute("name", c.Name), new XAttribute("icon", c.Icon), c.Look == null ? null : new XAttribute("look", c.Look),
-                    c.Items.Select(i => new XElement("item", new XAttribute("name", i.Name), new XAttribute("path", Rel(i.Path)), i.Source == null ? null : new XAttribute("source", i.Source), i.Icon == null ? null : new XAttribute("icon", Rel(i.Icon)), i.Uses == 0 ? null : new XAttribute("uses", i.Uses), i.Set?.Select(x => new XElement("open", new XAttribute("path", Rel(x)))))))),
+                    c.Items.Select(i => new XElement("item", new XAttribute("name", i.Name), new XAttribute("path", Rel(i.Path)), new XAttribute("uid", i.Id),
+                        i.Alias == "" ? null : new XAttribute("alias", i.Alias),
+                        i.Last == 0 ? null : new XAttribute("last", i.Last),
+                        i.Set == null ? null : new XAttribute("group", 1),
+                        i.Delay == 600 ? null : new XAttribute("delay", i.Delay), i.Source == null ? null : new XAttribute("source", i.Source), i.Icon == null ? null : new XAttribute("icon", Rel(i.Icon)), i.Uses == 0 ? null : new XAttribute("uses", i.Uses), i.Set?.Select(x => new XElement("open", new XAttribute("ref", x), new XAttribute("path", paths[x]))))))),
                 new XComment(" 自动归类规则：从上往下匹配。name 对名字，target 对快捷方式指向的路径或网址 "),
                 Rules.Select(r => new XElement("rule", new XAttribute("to", r.To), new XAttribute("name", string.Join(",", r.Name)), new XAttribute("target", string.Join(",", r.Target)))),
                 Ignored.Select(g => new XElement("ignore", g))));
-            string tmp = FilePath + ".tmp"; d.Save(tmp);
-            if (File.Exists(FilePath)) { File.Copy(FilePath, FilePath + ".bak", true); File.Delete(FilePath); }
-            File.Move(tmp, FilePath);
+            WriteOptions(d.Root);
+            return d;
         }
 
         public Category Find(string id) => Cats.FirstOrDefault(c => c.Id == id);
@@ -181,11 +214,12 @@ namespace DeskFolder
         }
 
         /// 把桌面上的新东西收进来。只读桌面，绝不移动或删除桌面上的任何文件。
-        public bool SyncDesktop()
+        public bool SyncDesktop() => SyncDirectories(Desktops);
+        internal bool SyncDirectories(string[] desktops)
         {
             bool changed = false;
             var known = Cats.SelectMany(c => c.Items).Where(i => i.Source != null).GroupBy(i => i.Source, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-            foreach (var desk in Desktops)
+            foreach (var desk in desktops)
             {
                 string[] entries; try { entries = Directory.GetFileSystemEntries(desk); } catch { continue; }
                 foreach (var p in entries.OrderBy(x => x, StringComparer.CurrentCultureIgnoreCase))
@@ -195,7 +229,14 @@ namespace DeskFolder
                         if (Ignored.Contains(p) || (File.GetAttributes(p) & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
                         if (known.TryGetValue(p, out var old))
                         {
-                            if (Shell.IsShortcut(p) && old.Path != p && (!File.Exists(old.Path) || File.GetLastWriteTimeUtc(p) > File.GetLastWriteTimeUtc(old.Path))) File.Copy(p, old.Path, true);
+                            if (Shell.IsShortcut(p) && OwnLink(old.Path) && (!File.Exists(old.Path) ||
+                                File.GetLastWriteTimeUtc(p) != File.GetLastWriteTimeUtc(old.Path) ||
+                                new FileInfo(p).Length != new FileInfo(old.Path).Length))
+                            {
+                                var next = CopyLink(p);
+                                old.Path = next;
+                                changed = true;
+                            }
                             continue;
                         }
                         // 桌面快捷方式只是改了名：接着用原来那条，不重复收
@@ -211,8 +252,8 @@ namespace DeskFolder
             }
             // 桌面上的普通文件/文件夹没有副本；原文件被删掉后，这里也跟着去掉
             foreach (var c in Cats)
-                changed |= c.Items.RemoveAll(i => i.Source != null && i.Path == i.Source && !File.Exists(i.Path) && !Directory.Exists(i.Path) && Directory.Exists(System.IO.Path.GetDirectoryName(i.Path))) > 0;
-            if (changed) Save();
+                changed |= c.Items.RemoveAll(i => i.Source != null && i.Path == i.Source && desktops.Contains(Path.GetDirectoryName(i.Path), StringComparer.OrdinalIgnoreCase) && !File.Exists(i.Path) && !Directory.Exists(i.Path) && Directory.Exists(System.IO.Path.GetDirectoryName(i.Path))) > 0;
+            if (changed) { ResolveMembers(); Save(false); }
             return changed;
         }
 
@@ -222,23 +263,25 @@ namespace DeskFolder
             string open = p;
             if (Shell.IsShortcut(p))
             {
-                string b = System.IO.Path.GetFileNameWithoutExtension(p), e = System.IO.Path.GetExtension(p);
-                open = System.IO.Path.Combine(LinkDir, b + e);
-                for (int n = 2; File.Exists(open); n++) open = System.IO.Path.Combine(LinkDir, b + " (" + n + ")" + e);
-                File.Copy(p, open);
-                File.SetAttributes(open, FileAttributes.Normal);
+                open = CopyLink(p);
             }
             else if (!fromDesktop && c.Items.Any(i => string.Equals(i.Path, p, StringComparison.OrdinalIgnoreCase))) return null;
-            var it = new Item { Name = Shell.DisplayName(p), Path = open, Source = fromDesktop ? p : null };
+            string display = Shell.DisplayName(p);
+            if (string.IsNullOrWhiteSpace(display)) display = p;
+            var it = new Item { Name = display, Path = open, Source = fromDesktop ? p : null };
             it.Index(); c.Items.Add(it); return it;
         }
 
-        public void Remove(Category c, Item i)
+        public void RemoveItems(IEnumerable<Item> items)
         {
-            c.Items.Remove(i);
-            if (i.Source != null) Ignored.Add(i.Source);
-            if (i.Path.StartsWith(LinkDir + "\\", StringComparison.OrdinalIgnoreCase)) try { File.Delete(i.Path); } catch { } // 只删自己的副本
-            if (i.Icon != null) try { File.Delete(i.Icon); } catch { }
+            foreach (var item in items.Distinct())
+            {
+                var owner = Cats.FirstOrDefault(c => c.Items.Contains(item));
+                if (owner == null || item.Guest) continue;
+                owner.Items.Remove(item);
+                if (item.Source != null) Ignored.Add(item.Source);
+            }
+            ResolveMembers();
             Save();
         }
 
@@ -246,14 +289,17 @@ namespace DeskFolder
         {
             string exe = System.Reflection.Assembly.GetExecutingAssembly().Location;
             bool fresh = false;
-            fresh |= Unpack("app.ico"); foreach (var c in Cats) if (!File.Exists(IconPath(c)) && c.Look != "file") { Draw(c); Save(); fresh = true; }
+            fresh |= Unpack("app.ico", LogoPath); foreach (var c in Cats) if (!File.Exists(IconPath(c)) && c.Look != "file") { Draw(c); Save(false); fresh = true; }
+            string hub = Cats.Any(c => string.Equals(c.Name, L.AppName, StringComparison.OrdinalIgnoreCase)) ? L.AppName + T("（全部）", " (all)") : L.AppName;
+            try { Shell.CreateLink(System.IO.Path.Combine(TaskbarDir, hub + ".lnk"), exe, "--hub", HubIconPath, T("打开全部分类", "Open all categories"), "DeskFolder.hub"); } // 总按钮
+            catch (Exception e) { App.Log(e); }
             foreach (var c in Cats)
             {
                 string ico = IconPath(c);
                 try { Shell.CreateLink(System.IO.Path.Combine(TaskbarDir, c.Name + ".lnk"), exe, "--open " + c.Id, ico, c.Name, "DeskFolder." + c.Id); }
                 catch (Exception e) { App.Log(e); }
             }
-            Shell.Repin(exe, Cats.ToDictionary(c => c.Id, IconPath)); if (fresh) Native.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero); // 图标换了，让系统刷新图标缓存
+            var pins = Cats.ToDictionary(c => c.Id, IconPath); pins["hub"] = HubIconPath; Shell.Repin(exe, pins); if (fresh) Native.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero); // 图标换了，让系统刷新图标缓存
             Sweep();
         }
 
@@ -265,7 +311,7 @@ namespace DeskFolder
         /// 换图标风格：除了用自己图片的，全部重画
         public void SetStyle(string style)
         {
-            Style = style; foreach (var c in Cats) if (c.Look != "file") Draw(c); Save(); WriteTaskbarLinks(); Native.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
+            Style = style; foreach (var c in Cats) if (c.Look != "file") Draw(c); if (HubLook.Contains("|")) DrawHub(HubLook, null); Save(); WriteTaskbarLinks(); Native.SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
         }
 
         // 每次画都换一个新文件名。系统按文件名缓存图标，名字不变就一直显示旧的
@@ -280,54 +326,33 @@ namespace DeskFolder
         /// 没有分类在用的旧图标文件，清掉
         void Sweep()
         {
-            var use = new HashSet<string>(Cats.Select(c => c.Icon).Concat(new[] { "app.ico" }), StringComparer.OrdinalIgnoreCase);
-            foreach (var f in Directory.GetFiles(IconDir, "*.ico")) if (!use.Contains(System.IO.Path.GetFileName(f)) && File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddMinutes(-10)) try { File.Delete(f); } catch { }
+            CollectAssets();
         }
 
         /// 给单个软件换图标。picture 为空 = 恢复原来的
         public void SetItemIcon(Item i, System.Windows.Media.Imaging.BitmapSource picture)
         {
-            string old = i.Icon, file = null;
+            string file = null;
             if (picture != null)
             {
                 file = System.IO.Path.Combine(ItemIconDir, DateTime.Now.ToString("yyMMddHHmmssfff") + ".png"); // 每次用新文件名，不会读到旧缓存
                 var e = new System.Windows.Media.Imaging.PngBitmapEncoder(); e.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(Glyph.Fit(picture, 256)));
                 using (var m = new MemoryStream()) { e.Save(m); File.WriteAllBytes(file, m.ToArray()); }
             }
-            i.Icon = file; Save(); if (old != null) try { File.Delete(old); } catch { }
+            i.Icon = file; Save();
         }
 
         /// 释放内置图标；软件更新后图标有变化时会覆盖旧的。自己新建的分类没有内置图标，不受影响
-        static bool Unpack(string name)
+        static bool Unpack(string name, string f)
         {
             using (var r = typeof(Store).Assembly.GetManifestResourceStream(name))
             {
                 if (r == null) return false;
-                var m = new MemoryStream(); r.CopyTo(m); var b = m.ToArray(); string f = System.IO.Path.Combine(IconDir, name);
+                var m = new MemoryStream(); r.CopyTo(m); var b = m.ToArray();
                 if (File.Exists(f) && File.ReadAllBytes(f).SequenceEqual(b)) return false;
                 try { File.WriteAllBytes(f, b); return true; } catch (Exception e) { App.Log(e); return false; }
             }
         }
     }
 
-    static class Pinyin
-    {
-        // GB2312 一级汉字按拼音排序，用区间就能查首字母，不需要字库
-        static readonly int[] B = { 0xB0A1, 0xB0C5, 0xB2C1, 0xB4EE, 0xB6EA, 0xB7A2, 0xB8C1, 0xB9FE, 0xBBF7, 0xBFA6, 0xC0AC, 0xC2E8, 0xC4C3, 0xC5B6, 0xC5BE, 0xC6DA, 0xC8BB, 0xC8F6, 0xCBFA, 0xCDDA, 0xCEF4, 0xD1B9, 0xD4D1, 0xD7FA };
-        const string L = "abcdefghjklmnopqrstwxyz";
-        static Encoding _gb;
-        public static string Initials(string s)
-        {
-            try { _gb = _gb ?? Encoding.GetEncoding(936); } catch { return ""; }
-            var sb = new StringBuilder();
-            foreach (char ch in s)
-            {
-                if (ch < 128) { if (char.IsLetterOrDigit(ch)) sb.Append(char.ToLowerInvariant(ch)); continue; }
-                var b = _gb.GetBytes(new[] { ch }); if (b.Length != 2) continue;
-                int v = b[0] << 8 | b[1];
-                for (int i = 0; i < L.Length; i++) if (v >= B[i] && v < B[i + 1]) { sb.Append(L[i]); break; }
-            }
-            return sb.ToString();
-        }
-    }
 }

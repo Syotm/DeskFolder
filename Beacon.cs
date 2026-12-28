@@ -22,24 +22,24 @@ namespace DeskFolder
 
         public static void Update()
         {
-            var want = Running.News().GroupBy(x => x.Item1).ToDictionary(g => g.Key.Id, g => g.ToList());
-            _ack.RemoveWhere(k => !want.ContainsKey(k)); foreach (var k in _ack) want.Remove(k);
+            var news = Running.News(); _ack.RemoveWhere(k => !news.Any(x => x.Item1.Id == k));
+            var want = news.Where(x => !_ack.Contains(x.Item1.Id)).GroupBy(x => App.Current.InHub(x.Item1) ? "hub" : x.Item1.Id).ToDictionary(g => g.Key, g => g.ToList()); // 没有单独固定的分类，红点亮在总按钮上
             foreach (var id in _on.Keys.Where(k => !want.ContainsKey(k)).ToList()) { var w = _on[id]; _on.Remove(id); w.Close(); }
-            foreach (var p in want) { string note = string.Join(T("、", ", "), p.Value.Select(x => x.Item2.Name)) + T(" 有新消息", ": new activity"); if (_on.TryGetValue(p.Key, out var w)) { w.Title = note; continue; } try { _on[p.Key] = Light(p.Value[0].Item1, note); } catch (Exception e) { App.Log(e); } }
+            foreach (var p in want) { string note = string.Join(T("、", ", "), p.Value.Select(x => x.Item2.Name)) + T(" 有新消息", ": new activity"); if (_on.TryGetValue(p.Key, out var w)) { w.Title = note; continue; } try { _on[p.Key] = Light(p.Key, p.Value[0].Item1, note); } catch (Exception e) { App.Log(e); } }
         }
 
-        static Window Light(Category c, string note)
+        static Window Light(string id, Category c, string note)
         {
             if (_dot == null) { var g = new GeometryDrawing(new SolidColorBrush(Color.FromRgb(255, 69, 58)), new Pen(Brushes.White, 1.2), new EllipseGeometry(new Point(8, 8), 6, 6)); _dot = new DrawingImage(g); _dot.Freeze(); }
-            var w = new Window { Title = note, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Width = 1, Height = 1, Left = -4000, Top = -4000, ShowActivated = false, ShowInTaskbar = true, Icon = Ui.Ico(App.Store.IconPath(c), 48), TaskbarItemInfo = new TaskbarItemInfo { Overlay = _dot, Description = note } };
+            var w = new Window { Title = note, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Width = 1, Height = 1, Left = -4000, Top = -4000, ShowActivated = false, ShowInTaskbar = true, Icon = Ui.Ico(id == "hub" ? App.Store.HubIconPath : App.Store.IconPath(c), 48), TaskbarItemInfo = new TaskbarItemInfo { Overlay = _dot, Description = note } };
             w.SourceInitialized += (s, e) =>
             {
                 var h = new WindowInteropHelper(w).Handle; SetWindowLong(h, -20, GetWindowLong(h, -20) | 0x08040000); // 别的窗口收起时系统不会自动切到它，只有真的点了任务栏才会
                 var iid = typeof(IPropertyStore).GUID; if (SHGetPropertyStoreForWindow(new WindowInteropHelper(w).Handle, ref iid, out var ps) != 0 || ps == null) return;
-                var k = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 }; var v = new PROPVARIANT { vt = 31, p = Marshal.StringToCoTaskMemUni("DeskFolder." + c.Id) };
+                var k = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 }; var v = new PROPVARIANT { vt = 31, p = Marshal.StringToCoTaskMemUni("DeskFolder." + id) };
                 try { ps.SetValue(ref k, ref v); ps.Commit(); } finally { Marshal.FreeCoTaskMem(v.p); Marshal.ReleaseComObject(ps); }
             };
-            w.Activated += (s, e) => w.Dispatcher.BeginInvoke(new Action(() => { if (!_on.Remove(c.Id)) return; _ack.Add(c.Id); w.Close(); Native.GetCursorPos(out var at); App.Current.OpenCategory(c, at); }));
+            w.Activated += (s, e) => w.Dispatcher.BeginInvoke(new Action(() => { if (!_on.Remove(id)) return; foreach (var x in Running.News()) if (id == "hub" ? App.Current.InHub(x.Item1) : x.Item1.Id == id) _ack.Add(x.Item1.Id); w.Close(); Native.GetCursorPos(out var at); App.Current.OpenCategory(c, at); }));
             w.Show(); return w;
         }
     }

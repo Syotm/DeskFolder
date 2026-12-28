@@ -50,10 +50,41 @@ namespace DeskFolder
         }
 
         /// 搜到的、而且没有放进任何分类的
+        static IEnumerable<Item> Places()
+        {
+            Item Folder(string name, string path)
+            {
+                var i = Make(name,path); i.Folder = true; return i;
+            }
+            foreach (var pair in new[] {
+                (Environment.SpecialFolder.DesktopDirectory, L.T("桌面","Desktop")),
+                (Environment.SpecialFolder.MyDocuments, L.T("文档","Documents")),
+                (Environment.SpecialFolder.MyPictures, L.T("图片","Pictures")),
+                (Environment.SpecialFolder.MyMusic, L.T("音乐","Music")),
+                (Environment.SpecialFolder.MyVideos, L.T("视频","Videos"))
+            })
+            {
+                var path = Environment.GetFolderPath(pair.Item1,Environment.SpecialFolderOption.DoNotVerify);
+                if (path.Length > 0) yield return Folder(pair.Item2,path);
+            }
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string downloads = Path.Combine(home,"Downloads");
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"))
+                    downloads = k?.GetValue("{374DE290-123F-4565-9164-39C4925E467B}") as string ?? downloads;
+            }
+            catch { }
+            yield return Folder(L.T("下载","Downloads"),downloads);
+        }
+        static List<Item> _places;
+        static bool _english;
         public static IEnumerable<Item> Find(string q, HashSet<string> have)
         {
             if (q.Length < 2 && q[0] < 128) return Enumerable.Empty<Item>(); // 只打一个字母时太多，先不列
-            return _all.Where(i => i.Key.Contains(q) && !have.Contains(Running.Plain(i.Name))).GroupBy(i => i.Name).Select(g => g.First()).OrderBy(i => i.Key.StartsWith(q, StringComparison.Ordinal) ? 0 : 1).ThenBy(i => i.Name.Length).Take(12);
+            if (_places == null || _english != L.En) { _places = Places().ToList(); _english = L.En; }
+            return Finder.Search(_all.Concat(_places).Where(i => !have.Contains(Running.Plain(i.Name))), q)
+                .GroupBy(i => i.Name).Select(g => g.First()).Take(12);
         }
     }
 }

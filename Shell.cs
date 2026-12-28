@@ -44,13 +44,23 @@ namespace DeskFolder
                     {
                         ((IPersistFile)o).Load(f, 2); var l = (IShellLinkW)o; var sb = new StringBuilder(2048);
                         l.GetPath(sb, sb.Capacity, IntPtr.Zero, 4); if (!string.Equals(sb.ToString(), exe, StringComparison.OrdinalIgnoreCase)) continue;
-                        sb.Clear(); l.GetArguments(sb, sb.Capacity); var a = sb.ToString().Split(' '); if (a.Length < 2 || a[0] != "--open" || !icons.TryGetValue(a[1], out var ico)) continue;
+                        sb.Clear(); l.GetArguments(sb, sb.Capacity); var a = sb.ToString().Split(' '); string id = a[0] == "--hub" ? "hub" : a[0] == "--open" && a.Length > 1 ? a[1] : null; if (id == null || !icons.TryGetValue(id, out var ico)) continue;
                         sb.Clear(); l.GetIconLocation(sb, sb.Capacity, out _); if (string.Equals(sb.ToString(), ico, StringComparison.OrdinalIgnoreCase)) continue;
                         l.SetIconLocation(ico, 0); ((IPersistFile)o).Save(f, true); SHChangeNotify(0x2000, 0x1005, f, IntPtr.Zero);
                     }
                     finally { Marshal.FinalReleaseComObject(o); }
                 }
                 catch (Exception e) { App.Log(e); }
+        }
+
+        /// 任务栏上固定了我们的哪些图标：分类的编号，总按钮是 hub
+        public static System.Collections.Generic.HashSet<string> Pins(string exe)
+        {
+            var s = new System.Collections.Generic.HashSet<string>(); string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"); if (!Directory.Exists(dir)) return s;
+            foreach (var f in Directory.GetFiles(dir, "*.lnk"))
+                try { if (!string.Equals(Target(f), exe, StringComparison.OrdinalIgnoreCase)) continue; var a = Arguments(f).Split(' '); if (a[0] == "--hub") s.Add("hub"); else if (a.Length > 1 && a[0] == "--open") s.Add(a[1]); }
+                catch (Exception e) { App.Log(e); }
+            return s;
         }
 
         /// 快捷方式真正指向的东西：.lnk 的目标路径，或 .url 的网址

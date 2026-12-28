@@ -67,7 +67,7 @@ namespace DeskFolder
             else
             {
                 foreach (var h in _hooks) UnhookWinEvent(h); _hooks.Clear(); _again?.Stop();
-                foreach (var h in _hid.Concat(Windows()).Distinct()) if (IsWindow(h)) Bar?.AddTab(h);
+                foreach (var h in _hid.ToList()) if (IsWindow(h)) Bar?.AddTab(h);
                 _hid.Clear(); Apps.Clear(); _guests.Clear(); _sig = ""; _unread.Clear(); UnreadChanged?.Invoke(); foreach (var i in App.Store.Cats.SelectMany(c => c.Items)) i.Live = null; Changed?.Invoke();
             }
         }
@@ -82,14 +82,28 @@ namespace DeskFolder
         static void Event(IntPtr hook, uint ev, IntPtr h, int obj, int child, uint thread, uint time)
         {
             if (obj != 0 || child != 0 || h == IntPtr.Zero || !On) return;
-            try { if (ev == 0x0003) Seen(h); if (!IsApp(h)) return; if (Bar?.DeleteTab(h) == 0) _hid.Add(h); Soon(); } catch (Exception e) { App.Log(e); }
+            try { if (ev == 0x0003) Seen(h); if (!IsApp(h) || !Eligible(h)) return; if (Bar?.DeleteTab(h) == 0) _hid.Add(h); Soon(); } catch (Exception e) { App.Log(e); }
+        }
+
+        static bool Eligible(IntPtr h)
+        {
+            string exe = ExeOf(h);
+            return exe.Length > 0 && !App.Store.Excluded(exe);
+        }
+
+        public static void UpdateExclusions()
+        {
+            if (!On) return;
+            foreach (var h in _hid.ToList())
+                if (!IsWindow(h) || (!Eligible(h) && Bar?.AddTab(h) == 0)) _hid.Remove(h);
+            Sweep();
         }
 
         static void Sweep()
         {
             try
             {
-                var w = Windows(); foreach (var h in w) if (Bar?.DeleteTab(h) == 0) _hid.Add(h); _hid.RemoveWhere(h => !IsWindow(h));
+                var w = Windows().Where(Eligible).ToList(); foreach (var h in w) if (Bar?.DeleteTab(h) == 0) _hid.Add(h); _hid.RemoveWhere(h => !IsWindow(h));
                 Scan(w); if (_unread.RemoveWhere(e => !Apps.Any(a => string.Equals(a.Exe, e, StringComparison.OrdinalIgnoreCase))) > 0) UnreadChanged?.Invoke(); string sig = string.Join(";", Apps.Select(a => a.Exe + a.Wins.Count).OrderBy(x => x)); if (sig != _sig) { _sig = sig; Changed?.Invoke(); }
             }
             catch (Exception e) { App.Log(e); }
@@ -188,7 +202,7 @@ namespace DeskFolder
         static string ExeOf(IntPtr h) { GetWindowThreadProcessId(h, out uint pid); return Proc(pid).Item1; }
         public static void Flash(IntPtr h)
         {
-            if (!On) return; string e = ExeOf(h); if (e == "" || string.Equals(e, ExeOf(GetForegroundWindow()), StringComparison.OrdinalIgnoreCase)) return; // 正看着的不算
+            if (!On) return; string e = ExeOf(h); if (e == "" || App.Store.Excluded(e) || string.Equals(e, ExeOf(GetForegroundWindow()), StringComparison.OrdinalIgnoreCase)) return; // 正看着的不算
             if (_unread.Add(e)) { Sweep(); UnreadChanged?.Invoke(); }
         }
         static void Seen(IntPtr h) { if (_unread.Count > 0 && _unread.Remove(ExeOf(h))) UnreadChanged?.Invoke(); }
