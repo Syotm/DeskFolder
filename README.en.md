@@ -11,7 +11,7 @@
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
 ![.NET Framework](https://img.shields.io/badge/.NET%20Framework-4.8-512BD4)
 ![C# WPF](https://img.shields.io/badge/C%23-WPF-239120)
-![version](https://img.shields.io/badge/version-2.0-E22E70)
+![version](https://img.shields.io/badge/version-2.1-E22E70)
 
 <img src="docs/hero.en.gif" width="860" alt="Clicking the taskbar button makes a frosted glass window pop out like a bubble. The highlight slides between categories like jelly">
 

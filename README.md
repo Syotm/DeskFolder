@@ -11,7 +11,7 @@
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
 ![.NET Framework](https://img.shields.io/badge/.NET%20Framework-4.8-512BD4)
 ![C# WPF](https://img.shields.io/badge/C%23-WPF-239120)
-![version](https://img.shields.io/badge/版本-2.0-E22E70)
+![version](https://img.shields.io/badge/版本-2.1-E22E70)
 
 <img src="docs/hero.gif" width="860" alt="点任务栏上的按钮，毛玻璃窗口像水泡一样弹出来；鼠标移到底下的分类上，色块像果冻一样滑过去">
 

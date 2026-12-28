@@ -9,24 +9,71 @@ using System.Windows.Media.Effects;
 
 namespace DeskFolder
 {
-    /// 软件名、分类名用的字。系统画小字只在横向做平滑，斜笔画会有台阶；这里按轮廓画，两个方向都平滑。
+    /// 图标下面的软件名：提前画成一张图，切换分类时直接贴上去，不用临时排字、算影子。同样的字只画一次
+    class Word : FrameworkElement
+    {
+        static readonly System.Collections.Generic.Dictionary<string, ImageSource> Done = new System.Collections.Generic.Dictionary<string, ImageSource>();
+        readonly string _text; readonly double _size, _max, _k, _tall; readonly bool _wrap; readonly int _pad; readonly FormattedText[] _lines; Brush _ink = Brushes.White; bool? _dark; ImageSource _img; string _key;
+
+        public Word(string text, double size, double max, bool wrap, double k)
+        {
+            _text = text; _size = size; _wrap = wrap; _k = k; _pad = (int)Math.Ceiling(10 * k); _max = Math.Ceiling(max * k) / k;
+            _lines = Array.ConvertAll(wrap ? new[] { text } : text.Split('\n'), s => { var f = new FormattedText(s, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface(Ui.Font, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), size, Brushes.Black, null, TextFormattingMode.Ideal, k) { MaxTextWidth = _max, TextAlignment = TextAlignment.Center, Trimming = TextTrimming.CharacterEllipsis, LineHeight = 16 }; if (wrap) f.MaxTextHeight = 33; else f.MaxLineCount = 1; return f; });
+            double h = 0; foreach (var f in _lines) h += f.Height; _tall = Math.Ceiling(h * k) / k; IsHitTestVisible = false;
+        }
+
+        /// ink = 字的颜色；dark：null = 不描影，true = 深色影子（配白字），false = 浅色影子（配黑字）
+        public void Look(Brush ink, bool? dark)
+        {
+            string key = string.Join("|", _size, _max, _k, _wrap, dark, ink, _text); if (key == _key) return;
+            _key = key; _ink = ink; _dark = dark; _img = null; InvalidateVisual();
+        }
+
+        public bool Ready => _img != null;
+        public void Bake()
+        {
+            if (_img != null || _key == null || Done.TryGetValue(_key, out _img)) return;
+            var g = new GeometryGroup { FillRule = FillRule.Nonzero }; double y = 0; foreach (var f in _lines)
+            {
+                var one = f.BuildGeometry(new Point(0, y)); y += f.Height; if (one == null || one.Bounds.IsEmpty) continue;
+                double off = _max / 2 - (one.Bounds.X + one.Bounds.Width / 2); if (Math.Abs(off) > 1.5) one = new GeometryGroup { FillRule = FillRule.Nonzero, Children = { one }, Transform = new TranslateTransform(Math.Round(off * _k) / _k, 0) }; // 系统没居中的话自己挪
+                g.Children.Add(one);
+            }
+            g.Freeze();
+            var all = new ContainerVisual { Offset = new Vector(_pad / _k, _pad / _k) };
+            if (_dark != null)
+            {
+                var halo = new DrawingVisual { Effect = Lit.Soft, Opacity = Lit.Strong(_dark.Value) }; var b = _dark.Value ? Brushes.Black : Brushes.White; var pen = new Pen(b, Lit.Fat) { LineJoin = PenLineJoin.Round }; pen.Freeze();
+                using (var d = halo.RenderOpen()) d.DrawGeometry(b, pen, g); all.Children.Add(halo);
+            }
+            var face = new DrawingVisual(); using (var d = face.RenderOpen()) d.DrawGeometry(_ink, null, g); all.Children.Add(face);
+            var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Round(_max * _k) + 2 * _pad, (int)Math.Round(_tall * _k) + 2 * _pad, 96 * _k, 96 * _k, PixelFormats.Pbgra32); bmp.Render(all); bmp.Freeze();
+            if (Done.Count > 600) Done.Clear(); Done[_key] = _img = bmp;
+        }
+
+        protected override Size MeasureOverride(Size s) => new Size(_max, _tall);
+        protected override void OnRender(DrawingContext d) { Bake(); if (_img != null) d.DrawImage(_img, new Rect(-_pad / _k, -_pad / _k, _img.Width, _img.Height)); }
+    }
+
+    /// 分类名、标题、分类名用的字。系统画小字只在横向做平滑，斜笔画会有台阶；这里按轮廓画，两个方向都平滑。
     /// 排版还是交给 TextBlock（看不见，只占位置），这里照着它的大小把字画出来；影子是垫在后面的另一层，不会弄花字的边缘
     class Lit : Grid
     {
         public readonly TextBlock Main; readonly Ink _ink, _halo; readonly Border _back;
-        static readonly Effect Soft = Ice(new BlurEffect { Radius = 6, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance });
+        public const double Fat = 2.4; public static double Strong(bool dark) => dark ? .65 : .7;
+        public static readonly Effect Soft = Ice(new BlurEffect { Radius = 6, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance });
         static T Ice<T>(T e) where T : Freezable { e.Freeze(); return e; }
 
         public Lit(TextBlock t)
         {
-            Main = t; t.Opacity = 0; _ink = new Ink(t, 0); _halo = new Ink(t, 2.4) { Effect = Soft };
+            Main = t; t.Opacity = 0; _ink = new Ink(t, 0); _halo = new Ink(t, Fat) { Effect = Soft };
             _back = new Border { Child = _halo, IsHitTestVisible = false, Visibility = Visibility.Collapsed }; Children.Add(t); Children.Add(_back); Children.Add(_ink);
         }
 
         /// null = 不描影，true = 深色影子（配白字），false = 浅色影子（配黑字）
         public void Glow(bool? dark)
         {
-            _back.Visibility = dark == null ? Visibility.Collapsed : Visibility.Visible; _back.Opacity = dark == true ? .65 : .7;
+            _back.Visibility = dark == null ? Visibility.Collapsed : Visibility.Visible; _back.Opacity = Strong(dark == true);
             _halo.Paint = dark == true ? Brushes.Black : Brushes.White;
         }
 

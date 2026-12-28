@@ -109,6 +109,7 @@ namespace DeskFolder
             if (conflict || bad != "") _tray.Notify(T("快捷键已被占用，请到「操作」页调整。", "Shortcuts in use. Check Behavior settings.") +
                 " " + (conflict ? Store.HotkeyText : "") + (bad == "" ? "" : " Ctrl+Alt+" + bad));
             var look = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) }; look.Tick += async (s, e) => { look.Interval = TimeSpan.FromHours(24); if (Store.Check && await Online.Check() == 1) SettingsChanged(); }; look.Start();
+            var ready = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromSeconds(2.5) }; ready.Tick += (s, e) => { ready.Stop(); _popup.Ready(); }; ready.Start();
             _popup.Relabel();
             Dispatcher.BeginInvoke(new Action(() => { try { Handle(msg); _popup.Preload(); Running.Set(Store.Tuck); Up = true; Updater.Confirm(); }
                 catch (Exception e) { Log(e); MessageBox.Show(e.Message,L.AppName); Shutdown(); } }), DispatcherPriority.Background);

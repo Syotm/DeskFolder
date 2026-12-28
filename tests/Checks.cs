@@ -219,6 +219,17 @@ namespace DeskFolder
             var tabs=(System.Collections.IList)typeof(PopupWindow).GetField("_tabs",priv).GetValue(popup);
             var row=(Canvas)typeof(PopupWindow).GetField("_row",priv).GetValue(popup);
             Expect(tabs.Count==App.Store.Cats.Count && row.Children.Count==2*tabs.Count+1,"category row survives shared objects created on another thread");
+            // 撤销会换成新的一份分类，窗口要停在同一个分类上，而且每个按钮都指向新的那份
+            var here=App.Store.Cats[1]; typeof(PopupWindow).GetField("_cat",priv).SetValue(popup,here);
+            var moved=App.Store.Cats.First(c=>c.Items.Count>0); App.Store.MoveTo(new[]{moved.Items[0]},App.Store.Cats.First(c=>c!=moved)); popup.Refresh();
+            App.Store.Undo(); popup.Refresh();
+            var cat=(Category)typeof(PopupWindow).GetField("_cat",priv).GetValue(popup);
+            Expect(cat.Id==here.Id && App.Store.Cats.Contains(cat),"undo stays in the same category");
+            tabs=(System.Collections.IList)typeof(PopupWindow).GetField("_tabs",priv).GetValue(popup);
+            var held=tabs.Cast<object>().Select(t=>(Category)t.GetType().GetField("Cat").GetValue(t)).ToList();
+            Expect(held.SequenceEqual(App.Store.Cats),"category row points at current data after undo");
+            list=(ListBox)typeof(PopupWindow).GetField("_list",priv).GetValue(popup);
+            Expect(list.Items.Cast<ListBoxItem>().Select(x=>(Item)x.Tag).SequenceEqual(cat.Items),"list shows current data after undo");
             app.Shutdown();
         }
     }

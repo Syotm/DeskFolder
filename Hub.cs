@@ -65,8 +65,8 @@ namespace DeskFolder
             Frames.Go(); _cat = c; _moving = !still; if (_search.Text != "") _search.Text = ""; else Fill(); // 清空搜索框时会自己重排
             Place(); MarkTabs(!still); _moving = false; if (still) return;
             // 渐显期间把这一片图标先存成一张图，不用每一帧都重画阴影和文字
-            var keep = new BitmapCache(_k); _list.CacheMode = keep; var show = new DoubleAnimation(.15, 1, Pace(200)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } }; bool shown = false, set = !glide; void Free() { if (shown && set && _list.CacheMode == keep) _list.CacheMode = null; } // 窗口还在变高变矮时先别撤，不然半路要把所有图标重画一遍
-            show.Completed += (s, e) => { shown = true; Free(); }; _list.BeginAnimation(OpacityProperty, show); if (glide) _stage.Morph(was, Follow, () => { set = true; Free(); });
+            var l = _list; var keep = new BitmapCache(_k); l.CacheMode = keep; var show = new DoubleAnimation(.15, 1, Pace(200)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } }; bool shown = false, set = !glide; void Free() { if (shown && set && l.CacheMode == keep) l.CacheMode = null; } // 窗口还在变高变矮时先别撤，不然半路要把所有图标重画一遍
+            show.Completed += (s, e) => { shown = true; Free(); }; l.BeginAnimation(OpacityProperty, show); if (glide) _stage.Morph(was, Follow, () => { set = true; Free(); });
         }
 
         /// 面板变高变矮时，搜索框跟着上沿走，图标和分类那一排都留在最终的位置，只是被上沿慢慢露出来。动的东西少，看着才顺
@@ -76,14 +76,50 @@ namespace DeskFolder
         static DoubleAnimationUsingKeyFrames Ease(double to, double ms) => new DoubleAnimationUsingKeyFrames { Duration = Pace(ms), KeyFrames = { new SplineDoubleKeyFrame(to, KeyTime.FromPercent(1), Stage.Glide) } };
         static void Go(IAnimatable o, DependencyProperty p, double to, double ms) { if (ms > 0) o.BeginAnimation(p, Ease(to, ms)); else { o.BeginAnimation(p, null); ((DependencyObject)o).SetValue(p, to); } }
 
-        readonly Dictionary<Item, ListBoxItem> _kept = new Dictionary<Item, ListBoxItem>(); DispatcherTimer _warm; // 这次打开期间做好的图标，来回切换时直接用
-        ListBoxItem Kept(Item i) { if (!_kept.TryGetValue(i, out var li)) _kept[i] = li = MakeTile(i); li.IsSelected = false; li.Opacity = 1; return li; }
-        /// 弹出动画放完后，趁空把别的分类也备好，第一次切过去也不卡
-        void Warm()
+        // ---- 每个分类一张排好版的列表，叠在一起，切换时只换哪张露面，不用把图标拆下来重排 ----
+        readonly Dictionary<Category, ListBox> _sheets = new Dictionary<Category, ListBox>(); DispatcherTimer _warm; double _wide = double.PositiveInfinity; bool _stale; string _look = ""; Func<ListBox> _makeList;
+        static List<Item> Wanted(Category c) => c.Items.Concat(Running.Guests(c)).ToList();
+
+        /// 某个分类的列表，缺的补上。one = 只补一个就回来（趁空准备时用）
+        ListBox Sheet(Category c, bool one = false)
         {
-            if (_warm == null) { _warm = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromMilliseconds(40) }; _warm.Tick += (s, e) => { var i = _shown && _hub && _search.Text == "" ? App.Store.Cats.SelectMany(c => c.Items.Concat(Running.Guests(c))).FirstOrDefault(x => !_kept.ContainsKey(x)) : null; if (i == null) { _warm.Stop(); return; } _warm.Interval = TimeSpan.FromMilliseconds(8); Kept(i); }; }
-            _warm.Stop(); if (!_hub) return; _warm.Interval = TimeSpan.FromMilliseconds(650); _warm.Start();
+            var want = Wanted(c);
+            if (_sheets.TryGetValue(c, out var l) && !l.Items.Cast<ListBoxItem>().Select(x => (Item)x.Tag).SequenceEqual(want.Take(l.Items.Count))) { _area.Children.Remove(l); _sheets.Remove(c); l = null; }
+            if (l == null) { _sheets[c] = l = _makeList(); l.Visibility = Visibility.Hidden; l.MaxWidth = _wide; l.Height = High; _area.Children.Insert(0, l); }
+            while (l.Items.Count < want.Count) { var li = MakeTile(want[l.Items.Count]); l.Items.Add(li); if (one) { (((Panel)li.Content).Children[1] as Word)?.Bake(); break; } }
+            return l;
         }
+
+        void Use(ListBox l)
+        {
+            if (l == _list) { foreach (ListBoxItem li in l.Items) li.Opacity = 1; return; }
+            var old = _list; _list = l; old.BeginAnimation(OpacityProperty, null); old.CacheMode = null; old.UnselectAll(); if (old.ActualHeight > 0) old.Height = old.ActualHeight; old.Visibility = Visibility.Hidden; if (old == _base) old.Items.Clear();
+            foreach (ListBoxItem li in l.Items) li.Opacity = 1; Ink_(l); l.UnselectAll(); l.Height = double.NaN; l.Visibility = Visibility.Visible;
+            if (l.Items.Count > 0 && VisualTreeHelper.GetChildrenCount(l) > 0 && VisualTreeHelper.GetChild(l, 0) is Border b && b.Child is ScrollViewer v && v.VerticalOffset > 0) v.ScrollToTop();
+        }
+
+        void DropSheets() { if (_list != _base) { Use(_base); } foreach (var l in _sheets.Values) _area.Children.Remove(l); _sheets.Clear(); _stale = false; }
+        /// 上次打开时做好的还能不能用：屏幕缩放、主题、图标大小这些没变就能
+        void KeepSheets() { string s = string.Join("|", _k, App.Dark, App.Store.Size, App.Store.Gap, App.Store.NoLabels, L.Code); if (s != _look || _stale) { DropSheets(); _look = s; } }
+
+        /// 趁空把每个分类都备好，切过去才不卡：弹出动画放完后做一次；窗口关着时，有软件打开或关掉也重做一次
+        void Warm(int wait = 520)
+        {
+            if (_warm == null) { _warm = new DispatcherTimer(DispatcherPriority.ApplicationIdle); _warm.Tick += (s, e) => { _warm.Interval = TimeSpan.FromMilliseconds(4); if (!_stage.CanMorph || _slide.Moving || !_shown && IsVisible) return; /* 正在放动画，等等 */ if (!Prepare()) _warm.Stop(); }; }
+            _warm.Stop(); if (!_hub) return; _warm.Interval = TimeSpan.FromMilliseconds(wait); _warm.Start();
+        }
+
+        /// 做一小步，全做完了返回 false
+        bool Prepare()
+        {
+            if (!_hub) return false; if (!_shown) KeepSheets();
+            foreach (var c in App.Store.Cats) if (!_sheets.TryGetValue(c, out var l) || l.Items.Count < Wanted(c).Count) { Sheet(c, true); if (_sheets[c].Items.Count > 0 || Wanted(c).Count > 0) return true; }
+            var ink = TextInk; var glow = TextGlow; foreach (var l in _sheets.Values) foreach (ListBoxItem li in l.Items) if (((Panel)li.Content).Children[1] is Word w) { w.Look(ink, glow); if (!w.Ready) { w.Bake(); return true; } }
+            return false;
+        }
+
+        /// 软件启动后先备好，第一次点开也快
+        public void Ready() { if (_shown || !App.Current.HubPinned) return; _hub = true; Native.GetCursorPos(out var p); _k = ScaleAt(p); Warm(100); }
 
         void Step(int by) { var l = App.Store.Cats; int at = l.IndexOf(_cat); if (at >= 0 && l.Count > 1) Switch(l[(at + by + l.Count) % l.Count]); }
 
@@ -91,7 +127,7 @@ namespace DeskFolder
         void BuildTabs()
         {
             _bar.Visibility = _hub ? Visibility.Visible : Visibility.Collapsed; if (!_hub) return;
-            string sig = L.Code + string.Join("|", App.Store.Cats.Select(c => c.Id + c.Name + c.Icon)); if (sig == _sig) { MarkTabs(false); return; }
+            string sig = L.Code + string.Join("|", App.Store.Cats.Select(c => c.Id + c.Name + c.Icon)); if (sig == _sig && _tabs.Select(t => t.Cat).SequenceEqual(App.Store.Cats)) { MarkTabs(false); return; } // 撤销、换工作空间之后，名字没变但分类是新的一份，也要重做，不然会点到旧的那份
             _sig = ""; _goal.Clear(); _tabs.Clear(); _row.Children.Clear(); _slot = 0; _gear.ToolTip = T("设置", "Settings"); System.Windows.Automation.AutomationProperties.SetName(_gear, T("设置", "Settings"));
             foreach (var c in App.Store.Cats)
             {

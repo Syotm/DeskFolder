@@ -24,7 +24,7 @@ namespace DeskFolder
         // 图标大小三档：图标、格子宽、格子高
         static double[] Dim => App.Store.Size == "s" ? new[] { 34.0, 84, 92 } : App.Store.Size == "l" ? new[] { 58.0, 122, 130 } : new[] { 44.0, 100, 108 };
         static double Art => Dim[0]; static double Tile => Dim[1] + App.Store.Gap; static double High => Dim[2] + App.Store.Gap - (App.Store.NoLabels ? 28 : 0);
-        readonly ListBox _list; readonly TextBox _search; readonly TextBlock _title, _hint, _empty; readonly Border _root; readonly Button _pin, _more; readonly Grid _box, _area;
+        ListBox _list; readonly ListBox _base; readonly TextBox _search; readonly TextBlock _title, _hint, _empty; readonly Border _root; readonly Button _pin, _more; readonly Grid _box, _area;
         readonly Stage _stage; readonly DockPanel _head; readonly StackPanel _right; readonly Lit _name, _ask; bool _shown; RECT _panel;
         static readonly ConcurrentDictionary<string, IconArt> Icons = new ConcurrentDictionary<string, IconArt>(StringComparer.OrdinalIgnoreCase);
         readonly BlockingCollection<Tuple<string, Image>> _jobs = new BlockingCollection<Tuple<string, Image>>();
@@ -52,27 +52,32 @@ namespace DeskFolder
             _name = new Lit(_title); var head = _head = new DockPanel { Margin = new Thickness(8, 0, 2, 10), Children = { right, _box, _name } };
             DockPanel.SetDock(head, Dock.Top); DockPanel.SetDock(_targets, Dock.Top);
 
-            _list = new ListBox { Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0), FocusVisualStyle = null, SelectionMode = SelectionMode.Extended, ItemContainerStyle = Ui.S("Tile") };
-            _list.ItemsPanel = new ItemsPanelTemplate(new FrameworkElementFactory(typeof(WrapPanel)));
-            ScrollViewer.SetHorizontalScrollBarVisibility(_list, ScrollBarVisibility.Disabled); ScrollViewer.SetVerticalScrollBarVisibility(_list, ScrollBarVisibility.Auto); ScrollViewer.SetCanContentScroll(_list, false);
-            _list.PreviewMouseLeftButtonDown += (s, e) =>
+            ListBox MakeList()
             {
-                _downItem = At(e.OriginalSource); _down = e.GetPosition(this); if (_downItem == null) return;
-                _dbl = false; _singleClick = e.ClickCount == 1 && Keyboard.Modifiers == ModifierKeys.None; if (Keyboard.Modifiers != ModifierKeys.None) return; // Ctrl 加减选、Shift 连选，交给列表自己处理
-                if (_tap) { e.Handled = true; return; } // 菜单里开的「多选」：单击 = 选中/取消，松手时处理
-                if (e.ClickCount == 2 && !App.Store.Single) { _dbl = true; e.Handled = true; return; } // 双击打开，等第二下松手再执行
-                if (_downItem.IsSelected && Multi) e.Handled = true; // 按住已选中的一员：先不收窄选择，可能是要整组拖动
-            };
-            _list.SelectionChanged += (s, e) => ShowTitle();
-            _list.PreviewMouseMove += DragItem;
-            _list.PreviewMouseLeftButtonUp += (s, e) => { var i = At(e.OriginalSource); if (i != null && i == _downItem)
+                var l = new ListBox { Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0), FocusVisualStyle = null, SelectionMode = SelectionMode.Extended, ItemContainerStyle = Ui.S("Tile") };
+                l.ItemsPanel = new ItemsPanelTemplate(new FrameworkElementFactory(typeof(WrapPanel)));
+                ScrollViewer.SetHorizontalScrollBarVisibility(l, ScrollBarVisibility.Disabled); ScrollViewer.SetVerticalScrollBarVisibility(l, ScrollBarVisibility.Auto); ScrollViewer.SetCanContentScroll(l, false);
+                l.PreviewMouseLeftButtonDown += (s, e) =>
                 {
-                    if (_dbl) Launch((Item)i.Tag, false);
-                    else if (Keyboard.Modifiers == ModifierKeys.None && _tap) i.IsSelected = !i.IsSelected;
-                    else if (Keyboard.Modifiers == ModifierKeys.None && App.Store.Single && !Multi && _singleClick) Launch((Item)i.Tag, false);
-                    else if (Keyboard.Modifiers == ModifierKeys.None && Multi) { _list.UnselectAll(); i.IsSelected = true; } // 没拖动，只是点了一下：改为只选它
-                }
-                _downItem = null; _dbl = false; };
+                    _downItem = At(e.OriginalSource); _down = e.GetPosition(this); if (_downItem == null) return;
+                    _dbl = false; _singleClick = e.ClickCount == 1 && Keyboard.Modifiers == ModifierKeys.None; if (Keyboard.Modifiers != ModifierKeys.None) return; // Ctrl 加减选、Shift 连选，交给列表自己处理
+                    if (_tap) { e.Handled = true; return; } // 菜单里开的「多选」：单击 = 选中/取消，松手时处理
+                    if (e.ClickCount == 2 && !App.Store.Single) { _dbl = true; e.Handled = true; return; } // 双击打开，等第二下松手再执行
+                    if (_downItem.IsSelected && Multi) e.Handled = true; // 按住已选中的一员：先不收窄选择，可能是要整组拖动
+                };
+                l.SelectionChanged += (s, e) => { if (s == _list) ShowTitle(); };
+                l.PreviewMouseMove += DragItem;
+                l.PreviewMouseLeftButtonUp += (s, e) => { var i = At(e.OriginalSource); if (i != null && i == _downItem)
+                    {
+                        if (_dbl) Launch((Item)i.Tag, false);
+                        else if (Keyboard.Modifiers == ModifierKeys.None && _tap) i.IsSelected = !i.IsSelected;
+                        else if (Keyboard.Modifiers == ModifierKeys.None && App.Store.Single && !Multi && _singleClick) Launch((Item)i.Tag, false);
+                        else if (Keyboard.Modifiers == ModifierKeys.None && Multi) { _list.UnselectAll(); i.IsSelected = true; } // 没拖动，只是点了一下：改为只选它
+                    }
+                    _downItem = null; _dbl = false; };
+                l.MouseRightButtonUp += ListMenu; return l;
+            }
+            _makeList = MakeList; _list = _base = MakeList();
             _empty = Ui.Text("", 13, "Sub"); _empty.HorizontalAlignment = HorizontalAlignment.Center; _empty.VerticalAlignment = VerticalAlignment.Center; _empty.TextAlignment = TextAlignment.Center; _empty.IsHitTestVisible = false;
             _area = new Grid { Children = { _list, _empty } };
             _root = new Border { Padding = new Thickness(Pad), Background = Brushes.Transparent, Child = new DockPanel { Children = { _bar, head, _targets, _area } } };
@@ -121,7 +126,7 @@ namespace DeskFolder
         public void Relabel()
         {
             Title = L.AppName; _hint.Text = T("搜索全部", "Search all"); _pin.ToolTip = T("保持打开（方便拖东西进来）", "Keep open (handy for dragging things in)"); _more.ToolTip = T("更多", "More");
-            _kept.Clear(); if (_cat != null) Fill();
+            DropSheets(); if (_cat != null) Fill();
         }
 
         public void Toggle(Category c, POINT at, int tick, bool force, bool hub = false)
@@ -132,7 +137,7 @@ namespace DeskFolder
             if (_shown && _hub && hub && c != Everywhere) { Switch(c); return; }
             App.Current.ApplyTheme();
             Vanish(); // 正在收起、或者开着别的分类：先撤掉，才能抓到干净的背景
-            Running.Refresh(); if (c == Everywhere) FillTop(); _hub = hub; _kept.Clear(); _cat = c; _at = at; _k = ScaleAt(at); _search.Text = ""; Fill(); Tint(); Place(); Grab();
+            Running.Refresh(); if (c == Everywhere) FillTop(); _hub = hub; _cat = c; _at = at; _k = ScaleAt(at); KeepSheets(); _search.Text = ""; Fill(); Tint(); Place(); Grab();
             Apps.Refresh(); Native.GetCursorPos(out _still); _shown = true; _shownAt = Environment.TickCount; _regrab = false; Animate(true); Show(); _box0 = new RECT(); Place(); Activate(); Native.SetForegroundWindow(Handle); _search.Focus(); Warm();
         }
 
@@ -158,13 +163,15 @@ namespace DeskFolder
         // 太透时，名字要靠一圈描影才看得清
         static readonly System.Windows.Media.Effects.Effect HaloD = Halo(Colors.Black), HaloL = Halo(Colors.White);
         static System.Windows.Media.Effects.Effect Halo(Color c) { var e = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 4, ShadowDepth = 0, Opacity = 1, Color = c }; e.Freeze(); return e; }
+        Brush TextInk => _root.TryFindResource("Text") as Brush ?? Brushes.White;
+        void Ink_(ListBox l) { var b = TextInk; var g = TextGlow; foreach (ListBoxItem li in l.Items) if (((Panel)li.Content).Children[1] is Word w) w.Look(b, g); }
         bool? TextGlow => App.Store.Solid >= 40 ? (bool?)null : _contrastDark;
         void Tint() { _stage.Look(App.Dark, App.Store.Solid); Shine(); }
         /// 太透时给字和图标垫一圈影子
         void Shine()
         {
             var g = TextGlow; _name.Glow(g); _ask.Glow(g); _right.Effect = g == null ? null : g == true ? HaloD : HaloL; if (_hub) foreach (var t in _tabs) t.Name.Glow(g);
-            foreach (ListBoxItem li in _list.Items) if (((Panel)li.Content).Children[1] is Lit b) b.Glow(g);
+            Ink_(_list); // 别的分类等露面时再换颜色
         }
 
         /// 在设置里调浓度、换动画时，把真的分类窗口亮在旁边当预览，停手后自己收起
@@ -175,7 +182,7 @@ namespace DeskFolder
             if (!_shown)
             {
                 Vanish(); Native.GetWindowRect(new WindowInteropHelper(beside).Handle, out var r); var at = new POINT { X = (r.Left + r.Right) / 2, Y = (r.Top + r.Bottom) / 2 };
-                _hub = App.Current.HubPinned; _kept.Clear(); _cat = most ? App.Store.Cats.OrderByDescending(c => c.Items.Count).First() : App.Store.Cats.Where(c => c.Items.Count > 2).OrderBy(c => c.Items.Count).FirstOrDefault() ?? App.Store.Cats[0]; _at = at; _k = ScaleAt(at); _search.Text = ""; Fill(); Tint(); Place();
+                _hub = App.Current.HubPinned; DropSheets(); _cat = most ? App.Store.Cats.OrderByDescending(c => c.Items.Count).First() : App.Store.Cats.Where(c => c.Items.Count > 2).OrderBy(c => c.Items.Count).FirstOrDefault() ?? App.Store.Cats[0]; _at = at; _k = ScaleAt(at); _search.Text = ""; Fill(); Tint(); Place();
                 // 放在设置窗口旁边，别挡住滑块：右边放得下放右边，否则放左边
                 var w = Monitor(at).rcWork; int gap = (int)(20 * _k), pw = _panel.W, ph = _panel.H, x = r.Right + gap;
                 if (x + pw > w.Right && r.Left - gap - pw < w.Left && r.W + pw + 3 * gap <= w.W) { int to = w.Right - pw - 2 * gap - r.W; beside.Left += (to - r.Left) / _k; x = to + r.W + gap; } // 两边都放不下：把设置窗口往左挪一点，别盖住它
@@ -200,9 +207,9 @@ namespace DeskFolder
         void SetPinned(bool v) { _pinned = v; if (v) _pin.SetResourceReference(BackgroundProperty, "Hover"); else _pin.Background = Brushes.Transparent; }
 
         /// 有软件打开或关掉了：窗口正开着、又没在选东西或搜索，就跟着更新
-        public void RunningChanged() { if (_shown) MarkTabs(false); if (_shown && _search.Text == "" && !Multi && _list.SelectedItems.Count == 0 && !_busy && Mouse.LeftButton == MouseButtonState.Released) Refresh(); }
+        public void RunningChanged() { if (_shown) MarkTabs(false); else { _stale = true; Warm(1500); } if (_shown && _search.Text == "" && !Multi && _list.SelectedItems.Count == 0 && !_busy && Mouse.LeftButton == MouseButtonState.Released) Refresh(); }
 
-        public void Refresh() { _results.Clear(); _kept.Clear(); if (_cat == null) return; if (_cat == Everywhere) FillTop(); else if (!App.Store.Cats.Contains(_cat)) { if (_hub) _cat = App.Store.Cats[0]; else { HideNow(); return; } } Fill(); if (_shown && !Demo) Place(); }
+        public void Refresh() { _results.Clear(); DropSheets(); if (_cat == null) return; if (_cat == Everywhere) FillTop(); else if (!App.Store.Cats.Contains(_cat) && App.Store.Cats.FirstOrDefault(c => c.Id == _cat.Id) is Category now) _cat = now; else if (!App.Store.Cats.Contains(_cat)) { if (_hub) _cat = App.Store.Cats[0]; else { HideNow(); return; } } Fill(); if (_shown && !Demo) { Place(); Warm(); } else if (!_shown) Warm(1500); }
 
         void Fill()
         {
@@ -218,14 +225,18 @@ namespace DeskFolder
             }
             _tap = false;
             if (q == "") _results.Clear();
-            _list.Items.Clear();
-            foreach (var i in items)
+            if (q == "" && _hub && _cat != Everywhere) Use(Sheet(_cat));
+            else
             {
-                if (q == "") _list.Items.Add(_hub ? Kept(i) : MakeTile(i));
-                else
+                Use(_base); _list.Items.Clear();
+                foreach (var i in items)
                 {
-                    if (!_results.TryGetValue(i, out var tile)) _results[i] = tile = MakeTile(i);
-                    _list.Items.Add(tile);
+                    if (q == "") _list.Items.Add(MakeTile(i));
+                    else
+                    {
+                        if (!_results.TryGetValue(i, out var tile)) _results[i] = tile = MakeTile(i);
+                        _list.Items.Add(tile);
+                    }
                 }
             }
             _title.Visibility = App.Store.Minimal && _cat != Everywhere && q == "" ? Visibility.Collapsed : Visibility.Visible;
@@ -287,16 +298,15 @@ namespace DeskFolder
         {
             var img = new Image { Width = Art, Height = Art }; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
             
-            var t = Ui.Text(i.Name, App.Store.Size == "s" ? 11.5 : App.Store.Size == "l" ? 13 : 12); t.TextAlignment = TextAlignment.Center; t.TextTrimming = TextTrimming.CharacterEllipsis; t.MaxHeight = 33; t.LineHeight = 16; t.LineStackingStrategy = LineStackingStrategy.BlockLineHeight; t.Margin = new Thickness(4, 0, 4, 0);
-            var tb = new Lit(t) { HorizontalAlignment = HorizontalAlignment.Center, CacheMode = new BitmapCache(_k) { SnapsToDevicePixels = true } }; /* 画一次存起来，动画时直接贴 */ tb.Glow(TextGlow);
-            t.HorizontalAlignment = HorizontalAlignment.Center;
-            if (App.Store.NoLabels) tb.Visibility = Visibility.Collapsed;
+            string words = i.Name; bool wrap = true;
             if (_search.Text.Trim() != "")
             {
                 var source = i.Found ? (i.Folder ? T("文件夹", "Folder") : T("开始菜单", "Start menu")) :
                     App.Store.Cats.FirstOrDefault(c => c.Items.Contains(i) || Running.Guests(c).Contains(i))?.Name;
-                if (source != null) { t.Text = i.Name + "\n" + source; t.TextWrapping = TextWrapping.NoWrap; }
+                if (source != null) { words = i.Name + "\n" + source; wrap = false; }
             }
+            var tb = new Word(words, App.Store.Size == "s" ? 11.5 : App.Store.Size == "l" ? 13 : 12, Tile - 14, wrap, _k) { HorizontalAlignment = HorizontalAlignment.Center }; tb.Look(TextInk, TextGlow);
+            if (App.Store.NoLabels) tb.Visibility = Visibility.Collapsed;
             // 图标取不到时的占位：名字首字
             var ph = new Border { Width = Art, Height = Art, CornerRadius = new CornerRadius(Art * .22), Child = Ui.Text(i.Name.Trim('《', '「', '【').PadRight(1).Substring(0, 1).ToUpperInvariant(), 20, "Sub", true) }; ph.SetResourceReference(Border.BackgroundProperty, "Field");
             var pt = (TextBlock)ph.Child; pt.HorizontalAlignment = HorizontalAlignment.Center; pt.VerticalAlignment = VerticalAlignment.Center;
@@ -307,7 +317,7 @@ namespace DeskFolder
             var li = new ListBoxItem { Content = new StackPanel { Children = { pic, tb }, Background = Brushes.Transparent }, Width = Tile - 4, Height = High - 4, Tag = i, ToolTip = i.Set != null ? i.Name + T("\n启动组，双击一起打开 " + i.Set.Count + " 项", "\nLaunch set. Double-click to open " + L.Items(i.Set.Count)) : i.Found ? i.Name + T("\n来自开始菜单，右键可以放进分类", "\nFrom the Start menu. Right-click to add it to a category") : i.Live == null ? i.Name : i.Name + T("\n正在运行，双击切过去", "\nRunning. Double-click to switch to it") };
             System.Windows.Automation.AutomationProperties.SetName(li, i.Live == null ? i.Name : i.Name + T("，正在运行", ", running"));
             if (i.Folder) li.ToolTip = i.Path;
-            if (_search.Text.Trim() != "") li.ToolTip += "\n" + t.Text;
+            if (_search.Text.Trim() != "") li.ToolTip += "\n" + words;
             li.PreviewMouseRightButtonDown += (s, e) => e.Handled = true;
             li.MouseRightButtonUp += (s, e) => { var m = li.IsSelected && !i.Guest && Picked.Count > 1 ? BatchMenu(Picked) : ItemMenu(i); m.PlacementTarget = li; m.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint; m.IsOpen = true; e.Handled = true; };
             return li;
@@ -335,7 +345,7 @@ namespace DeskFolder
             double room = w.W / k - 2 * Stage.Edge; int widest = Math.Max(3, (int)((room - Pad * 2 - 18) / Tile)); // 屏幕窄的时候，两边要给阴影留位置
             if (_hub && layout.cols == 0) while (Wide(cols) < BarWide && cols < widest) cols++; // 至少放得下那一排分类
             if (!mid && layout.cols == 0 && cap == int.MaxValue) while (Rows(most) > fit && cols < widest) cols++; // 要全部显示：一屏放不下就先加宽，实在放不下才滚动
-            _list.MaxWidth = cols * Tile + 18; int full = Math.Min(Rows(most), cap), rows = mid ? 2 : _hub ? Math.Min(Rows(n), full) : layout.rows > 0 ? layout.rows : Math.Min(Rows(n), cap);
+            _wide = cols * Tile + 18; _base.MaxWidth = _wide; foreach (var s in _sheets.Values) s.MaxWidth = _wide; int full = Math.Min(Rows(most), cap), rows = mid ? 2 : _hub ? Math.Min(Rows(n), full) : layout.rows > 0 ? layout.rows : Math.Min(Rows(n), cap);
             double dw = Math.Max(Wide(cols), _hub ? BarWide : 0), dh = head + rows * High, max = tallest;
             int pw = (int)(Math.Min(dw, room) * k), ph = (int)Math.Min(dh, max) is var q ? (int)(q * k) : 0;
             bool auto = w.W == m.W && w.H == m.H; int bar = auto ? (int)(48 * k) : 0; // 任务栏自动隐藏时给它留出位置

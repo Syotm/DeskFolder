@@ -49,10 +49,10 @@ namespace DeskFolder
         /// 全部以窗口内坐标（dip）给出。screen 是背景图对应的屏幕范围
         public void Layout(Rect panel, Point origin, Rect screen)
         {
-            _p = panel; _o = origin; _host.Width = panel.Width; _host.Height = panel.Height; _host.Margin = new Thickness(panel.X, panel.Y, 0, 0);
+            bool grew = _p.Height > 0 && _p != panel; _p = panel; _o = origin; _host.Width = panel.Width; _host.Height = panel.Height; _host.Margin = new Thickness(panel.X, panel.Y, 0, 0);
             _glass.Width = screen.Width; _glass.Height = screen.Height; _glass.Margin = new Thickness(screen.X, screen.Y, -screen.Width, -screen.Height);
             _shadow.At = panel;
-            if (!_running) Rest();
+            if (!_running) { Rest(); if (grew) Seal(); }
         }
 
         public bool HasBackdrop => _glass.Source != null;

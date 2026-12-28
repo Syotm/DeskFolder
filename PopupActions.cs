@@ -34,15 +34,6 @@ namespace DeskFolder
                 if (x > _targets.ActualWidth-26) _targets.LineRight();
             };
             _typing.Tick += (s,e) => Fill();
-            _list.MouseRightButtonUp += (s,e) =>
-            {
-                if (At(e.OriginalSource) != null) return;
-                var menu = MoreMenu();
-                menu.PlacementTarget = _list;
-                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
-                menu.IsOpen = true;
-                e.Handled = true;
-            };
             PreviewMouseWheel += (s,e) =>
             {
                 bool tabs = _hub && _bar.IsMouseOver; if (!App.Store.Wheel && !tabs || _cat == Everywhere || _busy || _search.Text.Length > 0 || Multi) return;
@@ -134,6 +125,12 @@ namespace DeskFolder
             return menu;
         }
 
+        void ListMenu(object s, MouseButtonEventArgs e)
+        {
+            if (At(e.OriginalSource) != null) return;
+            var menu = MoreMenu(); menu.PlacementTarget = _list; menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint; menu.IsOpen = true; e.Handled = true;
+        }
+
         void Contrast()
         {
             bool dark = App.Dark;
@@ -150,8 +147,8 @@ namespace DeskFolder
                 for (int j=0;j<data.Length;j+=4) lum += .114*data[j]+.587*data[j+1]+.299*data[j+2];
                 dark = (lum / (w*h) * (100-App.Store.Solid) + (App.Dark ? 28 : 245)*App.Store.Solid) < 14500;
             }
-            _root.Resources["Text"] = dark ? Brushes.White : Ink;
-            _root.Resources["Sub"] = dark ? Brushes.Gainsboro : Brushes.DarkSlateGray;
+            var text = dark ? Brushes.White : Ink; // 没变就别设，一设整个窗口都要重查一遍颜色
+            if (_root.Resources["Text"] != text) { _root.Resources["Text"] = text; _root.Resources["Sub"] = dark ? Brushes.Gainsboro : Brushes.DarkSlateGray; }
             _contrastDark = dark;
             Shine();
         }
