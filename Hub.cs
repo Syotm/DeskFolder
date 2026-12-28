@@ -34,7 +34,7 @@ namespace DeskFolder
             var g = Ui.Glyph(GearShape); g.HorizontalAlignment = HorizontalAlignment.Center; g.VerticalAlignment = VerticalAlignment.Center;
             _gearDot = Dot(8, "Accent"); _gear = Ui.Button(new Grid { Width = 26, Height = 26, Children = { g, _gearDot } }, App.Current.ShowSettings); _gear.Width = _gear.Height = 40; _gear.Padding = new Thickness(0); _gear.Focusable = false; _gear.Margin = new Thickness(4, 0, 0, 0);
             DockPanel.SetDock(_gear, Dock.Right); _roll.Content = _row; _roll.Margin = new Thickness(TabWide, 0, 0, 0); // 和右边的齿轮对称，那一排才在正中
-            _bar.SetResourceReference(Border.BackgroundProperty, "Field"); _bar.RenderTransform = _barMove; _bar.Child = new DockPanel { Children = { _gear, _roll } };
+            _bar.SetResourceReference(Border.BackgroundProperty, "Field"); _bar.RenderTransform = _area.RenderTransform = _barMove; _bar.Child = new DockPanel { Children = { _gear, _roll } };
             _hover.Tick += (s, e) => { if (!_stage.CanMorph) return; /* 还在弹出来，画面是变形的，等放完再看 */ _hover.Stop(); var c = _aim; _aim = null; if (c != null && _shown && _hub && !_busy && !Multi && _search.Text == "" && Mouse.LeftButton == MouseButtonState.Released && Under(c)) Switch(c); };
         }
 
@@ -62,14 +62,15 @@ namespace DeskFolder
         void Switch(Category c)
         {
             _hover.Stop(); if (_cat == c && _search.Text == "") return; var was = _stage.Shown; bool still = App.Store.Anim == "none", glide = !still && _stage.CanMorph;
-            _cat = c; _moving = !still; if (_search.Text != "") _search.Text = ""; else Fill(); // 清空搜索框时会自己重排
-            Place(); MarkTabs(!still); _moving = false; if (glide) _stage.Morph(was, Follow); if (still) return;
+            Frames.Go(); _cat = c; _moving = !still; if (_search.Text != "") _search.Text = ""; else Fill(); // 清空搜索框时会自己重排
+            Place(); MarkTabs(!still); _moving = false; if (still) return;
             // 渐显期间把这一片图标先存成一张图，不用每一帧都重画阴影和文字
-            var keep = new BitmapCache(_k); _list.CacheMode = keep; var show = new DoubleAnimation(.15, 1, Pace(200)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } }; show.Completed += (s, e) => { if (_list.CacheMode == keep) _list.CacheMode = null; }; _list.BeginAnimation(OpacityProperty, show);
+            var keep = new BitmapCache(_k); _list.CacheMode = keep; var show = new DoubleAnimation(.15, 1, Pace(200)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } }; bool shown = false, set = !glide; void Free() { if (shown && set && _list.CacheMode == keep) _list.CacheMode = null; } // 窗口还在变高变矮时先别撤，不然半路要把所有图标重画一遍
+            show.Completed += (s, e) => { shown = true; Free(); }; _list.BeginAnimation(OpacityProperty, show); if (glide) _stage.Morph(was, Follow, () => { set = true; Free(); });
         }
 
-        /// 面板变高的过程中，整块画面先往下错开了 dy：把分类那一排拉回原位，图标区也少露出一截，别压到它上面
-        void Follow(double dy) { _barMove.Y = -dy; _area.Clip = dy > 0 ? new RectangleGeometry(new Rect(0, 0, _area.ActualWidth, Math.Max(0, _area.ActualHeight - dy))) : null; }
+        /// 面板变高变矮时，搜索框跟着上沿走，图标和分类那一排都留在最终的位置，只是被上沿慢慢露出来。动的东西少，看着才顺
+        void Follow(double dy) { _barMove.Y = -dy; _area.Clip = dy > 0 ? new RectangleGeometry(new Rect(-Pad, dy, _area.ActualWidth + 2 * Pad, Math.Max(0, _area.ActualHeight - dy + Pad))) : null; }
 
         static Duration Pace(double ms) => TimeSpan.FromMilliseconds(ms * 100 / App.Store.Speed);
         static DoubleAnimationUsingKeyFrames Ease(double to, double ms) => new DoubleAnimationUsingKeyFrames { Duration = Pace(ms), KeyFrames = { new SplineDoubleKeyFrame(to, KeyTime.FromPercent(1), Stage.Glide) } };
@@ -91,7 +92,7 @@ namespace DeskFolder
         {
             _bar.Visibility = _hub ? Visibility.Visible : Visibility.Collapsed; if (!_hub) return;
             string sig = L.Code + string.Join("|", App.Store.Cats.Select(c => c.Id + c.Name + c.Icon)); if (sig == _sig) { MarkTabs(false); return; }
-            _sig = sig; _goal.Clear(); _tabs.Clear(); _row.Children.Clear(); _slot = 0; _gear.ToolTip = T("设置", "Settings"); System.Windows.Automation.AutomationProperties.SetName(_gear, T("设置", "Settings"));
+            _sig = ""; _goal.Clear(); _tabs.Clear(); _row.Children.Clear(); _slot = 0; _gear.ToolTip = T("设置", "Settings"); System.Windows.Automation.AutomationProperties.SetName(_gear, T("设置", "Settings"));
             foreach (var c in App.Store.Cats)
             {
                 var img = new Image { Source = Ui.Ico(App.Store.IconPath(c), 64), Width = 26, Height = 26 }; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
@@ -99,7 +100,7 @@ namespace DeskFolder
                 name.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); _slot = Math.Max(_slot, Math.Ceiling(name.DesiredSize.Width));
                 var dot = Dot(11, null); ((FrameworkElement)dot).Margin = new Thickness(0, -3, -3, 0);
                 var back = new Border { CornerRadius = new CornerRadius(8), Width = 42, Height = 40, Background = Brushes.Transparent, Child = new Grid { Width = 26, Height = 26, Children = { img, dot } } }; var tab = new Tab { Cat = c, Back = back, Name = name, Dot = dot };
-                var b = tab.Hit = Ui.Button(back, () => Switch(c)); b.Template = Bare; b.RenderTransform = tab.Move; Canvas.SetLeft(b, 1); Canvas.SetTop(b, 5); name.IsHitTestVisible = false; name.Opacity = 0; name.RenderTransform = tab.Move; Canvas.SetLeft(name, 35); b.AllowDrop = true; b.Focusable = false; /* 点完光标还在搜索框，可以直接打字；键盘用 Ctrl+Tab 换 */ System.Windows.Automation.AutomationProperties.SetName(b, c.Name);
+                var b = tab.Hit = Ui.Button(back, () => Switch(c)); b.Template = _bare; b.RenderTransform = tab.Move; Canvas.SetLeft(b, 1); Canvas.SetTop(b, 5); name.IsHitTestVisible = false; name.Opacity = 0; name.RenderTransform = tab.Move; Canvas.SetLeft(name, 35); b.AllowDrop = true; b.Focusable = false; /* 点完光标还在搜索框，可以直接打字；键盘用 Ctrl+Tab 换 */ System.Windows.Automation.AutomationProperties.SetName(b, c.Name);
                 b.MouseEnter += (s, e) => { if (c != _cat) back.SetResourceReference(Border.BackgroundProperty, "Hover"); if (!App.Store.Glide || c == _cat) return; _aim = c; _hover.Stop(); _hover.Start(); };
                 b.MouseLeave += (s, e) => { back.Background = Brushes.Transparent; if (_aim == c) { _aim = null; _hover.Stop(); } };
                 // 把软件拖到分类图标上 = 移过去；从外面拖文件来 = 加进去
@@ -109,10 +110,11 @@ namespace DeskFolder
             }
             _row.Children.Add(_slide); foreach (var t in _tabs) { Canvas.SetTop(t.Name, BarHigh / 2 - Math.Ceiling(t.Name.DesiredSize.Height) / 2); _row.Children.Add(t.Name); } foreach (var t in _tabs) _row.Children.Add(t.Hit);
             _row.Width = _tabs.Count * TabWide + _slot; _slide.Width = _row.Width; _slide.SetResourceReference(Jelly.FillProperty, "Pick"); // 名字占的宽度都一样，切换时别的图标才不会从鼠标底下跑掉
-            MarkTabs(false);
+            _sig = sig; MarkTabs(false); // 全部做好才记下来；中途出错的话，下次打开会重做
         }
 
-        static readonly ControlTemplate Bare = new ControlTemplate(typeof(Button)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) };
+        // 每个窗口自己建一份。做成共用的话，可能先被后台线程建出来，界面线程一用就报错，分类那一排就空了
+        readonly ControlTemplate _bare = new ControlTemplate(typeof(Button)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) };
 
         void DropOn(Category c, IDataObject d)
         {

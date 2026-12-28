@@ -129,4 +129,18 @@ namespace DeskFolder
             g.Freeze(); d.DrawGeometry((Brush)GetValue(FillProperty), null, g);
         }
     }
+
+    /// 查卡顿用。data 里有 frames.txt 时，把每次换分类后 0.8 秒内每一帧隔了多少毫秒记进去；没有这个文件就什么都不做
+    static class Frames
+    {
+        static readonly string Log = System.IO.Path.Combine(Store.Data, "frames.txt"); static readonly bool On = System.IO.File.Exists(Log);
+        static readonly Stopwatch Watch = new Stopwatch(); static readonly System.Collections.Generic.List<int> Gaps = new System.Collections.Generic.List<int>(); static double _last; static bool _busy;
+        public static void Go() { if (!On) return; if (_busy) End(); Gaps.Clear(); _last = 0; _busy = true; Watch.Restart(); CompositionTarget.Rendering += Tick; }
+        static void Tick(object s, EventArgs e) { double n = Watch.Elapsed.TotalMilliseconds; if (n - _last < 1) return; Gaps.Add((int)Math.Round(n - _last)); _last = n; if (n > 800) End(); }
+        static void End()
+        {
+            CompositionTarget.Rendering -= Tick; _busy = false;
+            try { var f = new System.IO.FileInfo(Log); if (f.Exists && f.Length > 200000) return; System.IO.File.AppendAllText(Log, DateTime.Now.ToString("HH:mm:ss ") + Gaps.Count + " | " + string.Join(" ", Gaps) + Environment.NewLine); } catch { }
+        }
+    }
 }

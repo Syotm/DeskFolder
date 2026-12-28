@@ -73,20 +73,24 @@ namespace DeskFolder
             _running = true; _clock.Reset(); _t = _last = 0; Frame(0); CompositionTarget.Rendering += Tick;
         }
         /// 换分类时面板高度变了：从原来的样子平滑过渡。只移动画面，不重新排版。follow 收到画面这一刻偏移了多少，让底下那一排留在原地
-        Rect _was; Action<double> _follow; const string Morphing = "morph";
+        Action<double> _follow; const string Morphing = "morph";
         public Rect Shown => _shape.Rect;
         public bool CanMorph => !_running || _style == Morphing;
-        public void Morph(Rect was, Action<double> follow)
+        /// 上下两条边各挂一根不回弹的弹簧。中途又换分类时，带着现在的速度接着走，不会顿一下
+        double _top, _end, _vTop, _vEnd;
+        public void Morph(Rect was, Action<double> follow, Action done)
         {
-            Stop(); if (Math.Abs(was.Height - _p.Height) < 1) { Rest(); return; }
-            Rest(); _follow = follow; _was = was; _style = Morphing; _open = true; _done = null; _running = true; _clock.Reset(); _t = _last = 0; Frame(0); CompositionTarget.Rendering += Tick;
+            bool going = _running && _style == Morphing; double a = going ? _vTop : 0, b = going ? _vEnd : 0; Stop(); Rest();
+            if (Math.Abs(was.Y - _p.Y) + Math.Abs(was.Bottom - _p.Bottom) < 1) { done?.Invoke(); return; }
+            _follow = follow; _top = was.Y; _end = was.Bottom; _vTop = a; _vEnd = b; _style = Morphing; _open = true; _done = done; _running = true; _clock.Reset(); _last = 0; Pose(); CompositionTarget.Rendering += Tick;
         }
+        static void Pull(ref double x, ref double v, double to, double h) { const double W = 18; double d = x - to, c = v + W * d, e = Math.Exp(-W * h); x = to + (d + c * h) * e; v = (v - W * c * h) * e; }
         /// Windows 11 里已经在屏幕上的东西换位置用的曲线：起步顺，收尾慢
-        public static readonly System.Windows.Media.Animation.KeySpline Glide = new System.Windows.Media.Animation.KeySpline(.45, .45, 0, 1);
-        void Morph(double t)
+        public static System.Windows.Media.Animation.KeySpline Glide => new System.Windows.Media.Animation.KeySpline(.45, .45, 0, 1);
+        void Pose()
         {
-            double q = Glide.GetSplineProgress(Clamp(t)), top = Mix(_was.Y, _p.Y, q), end = Mix(_was.Bottom, _p.Bottom, q); var r = new Rect(_p.X, top, _p.Width, Math.Max(1, end - top)); Set(r, Radius);
-            double dy = top - _p.Y; _tr.Y = dy; _host.Clip = new RectangleGeometry(new Rect(0, 0, _p.Width, r.Height)); // 搜索框跟着上边走，分类那一排不动
+            var r = new Rect(_p.X, _top, _p.Width, Math.Max(1, _end - _top)); Set(r, Radius);
+            double dy = _top - _p.Y; _tr.Y = dy; _host.Clip = new RectangleGeometry(new Rect(0, 0, _p.Width, r.Height)); // 搜索框跟着上边走，分类那一排不动
             _shadow.At = r; _follow(dy);
         }
 
@@ -120,12 +124,19 @@ namespace DeskFolder
         }
 
         /// 所有动画同一个时长：弹出 480 毫秒，收起 200 毫秒，再按设置里的速度快慢
-        double Length => (_style == Morphing ? 300 : _open ? 480 : 200) * 100.0 / App.Store.Speed;
+        double Length => (_open ? 480 : 200) * 100.0 / App.Store.Speed;
         void Tick(object s, EventArgs e)
         {
             // 画出第一帧才开始计时；某一帧卡得太久也最多走五分之一，不会直接跳到结尾
             if (!_clock.IsRunning) { _clock.Start(); return; }
-            double now = _clock.Elapsed.TotalMilliseconds; if (now - _last < 1) return; _t += Math.Min(Length / 5, now - _last); _last = now; double t = _t / Length;
+            double now = _clock.Elapsed.TotalMilliseconds; if (now - _last < 1) return;
+            if (_style == Morphing)
+            {
+                double h = Math.Min(34, now - _last) / 1000 * App.Store.Speed / 100; _last = now; Pull(ref _top, ref _vTop, _p.Y, h); Pull(ref _end, ref _vEnd, _p.Bottom, h);
+                if (Math.Abs(_top - _p.Y) + Math.Abs(_end - _p.Bottom) < .3 && Math.Abs(_vTop) + Math.Abs(_vEnd) < 8) { CompositionTarget.Rendering -= Tick; _running = false; Finish(); return; }
+                Pose(); return;
+            }
+            _t += Math.Min(Length / 5, now - _last); _last = now; double t = _t / Length;
             if (t >= 1) { CompositionTarget.Rendering -= Tick; _running = false; Finish(); return; }
             Frame(t);
         }
@@ -146,7 +157,6 @@ namespace DeskFolder
         {
             switch (_style)
             {
-                case Morphing: Morph(t); break;
                 case "bubble": Bubble(t); break;
                 case "jelly":
                     if (_open)

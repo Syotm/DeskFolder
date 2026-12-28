@@ -43,6 +43,10 @@ namespace DeskFolder
                         again.All.Select(i => i.Id).SequenceEqual(migrated.All.Select(i => i.Id)), "local configuration copy round-trip");
                     return 0;
                 }
+                // 共用的界面对象可能先被后台线程创建。这里故意让它们全在别的线程上创建，界面线程再用，不能出错
+                var made=new System.Threading.ManualResetEvent(false);
+                var early=new System.Threading.Thread(()=>{ try { foreach (var type in typeof(App).Assembly.GetTypes()) if (!type.ContainsGenericParameters) System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(type.TypeHandle); } finally { made.Set(); } System.Threading.Thread.Sleep(-1); }) { IsBackground=true };
+                early.SetApartmentState(System.Threading.ApartmentState.STA);early.Start();made.WaitOne();
                 Run();
                 return 0;
             }
@@ -210,6 +214,11 @@ namespace DeskFolder
             Expect(((StackPanel)targets.Content).Children.Count==App.Store.Cats.Count-1,"cross-folder drop targets");
             var stage=(Stage)popup.Content;
             Expect(!stage.HasBackdrop,"new popup starts without screen capture");
+            typeof(PopupWindow).GetField("_hub",priv).SetValue(popup,true);
+            typeof(PopupWindow).GetMethod("Fill",priv).Invoke(popup,null);
+            var tabs=(System.Collections.IList)typeof(PopupWindow).GetField("_tabs",priv).GetValue(popup);
+            var row=(Canvas)typeof(PopupWindow).GetField("_row",priv).GetValue(popup);
+            Expect(tabs.Count==App.Store.Cats.Count && row.Children.Count==2*tabs.Count+1,"category row survives shared objects created on another thread");
             app.Shutdown();
         }
     }

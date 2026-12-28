@@ -133,7 +133,7 @@ namespace DeskFolder
             App.Current.ApplyTheme();
             Vanish(); // 正在收起、或者开着别的分类：先撤掉，才能抓到干净的背景
             Running.Refresh(); if (c == Everywhere) FillTop(); _hub = hub; _kept.Clear(); _cat = c; _at = at; _k = ScaleAt(at); _search.Text = ""; Fill(); Tint(); Place(); Grab();
-            Apps.Refresh(); Native.GetCursorPos(out _still); _shown = true; _shownAt = Environment.TickCount; _regrab = false; Animate(true); Show(); Place(); Activate(); Native.SetForegroundWindow(Handle); _search.Focus(); Warm();
+            Apps.Refresh(); Native.GetCursorPos(out _still); _shown = true; _shownAt = Environment.TickCount; _regrab = false; Animate(true); Show(); _box0 = new RECT(); Place(); Activate(); Native.SetForegroundWindow(Handle); _search.Focus(); Warm();
         }
 
         void Animate(bool open, Action done = null) => _stage.Play(App.Store.Anim, open, done);
@@ -181,7 +181,7 @@ namespace DeskFolder
                 if (x + pw > w.Right && r.Left - gap - pw < w.Left && r.W + pw + 3 * gap <= w.W) { int to = w.Right - pw - 2 * gap - r.W; beside.Left += (to - r.Left) / _k; x = to + r.W + gap; } // 两边都放不下：把设置窗口往左挪一点，别盖住它
                 else if (x + pw > w.Right) x = Math.Max(w.Left, r.Left - gap - pw);
                 int y = r.Top + (int)(60 * _k); Seat(new RECT { Left = x, Top = y, Right = x + pw, Bottom = y + ph }, new POINT { X = x + pw / 2, Y = y + ph + (int)(60 * _k) }); Grab();
-                _shown = true; Animate(true); ShowActivated = false; Show(); ShowActivated = true; Seat(_panel, _from);
+                _shown = true; Animate(true); ShowActivated = false; Show(); ShowActivated = true; _box0 = new RECT(); Seat(_panel, _from);
             }
             else { Tint(); if (!_stage.HasBackdrop && App.Store.Solid > 0 && App.Store.Solid < 100) Grab(); Contrast(); if (replay) Animate(true); }
             _demo.Stop(); _demo.Start();
@@ -352,13 +352,14 @@ namespace DeskFolder
         }
 
         /// 把面板放到屏幕上的 p，动画从 from 冒出来。窗口要大到同时装下两者，外加鼓出去的余量
-        POINT _from;
+        POINT _from; RECT _box0;
         void Seat(RECT p, POINT from, int spare = 0, bool below = false)
         {
             int far = (int)(90 * _k), e = (int)(Stage.Edge * _k); _panel = p;
             _from = from = new POINT { X = Math.Max(p.Left - far, Math.Min(p.Right + far, from.X)), Y = Math.Max(p.Top - far, Math.Min(p.Bottom + far, from.Y)) }; // 鼠标在很远的地方（比如用键盘打开）就从近处冒
             int l = Math.Min(p.Left, from.X) - e, t = Math.Min(p.Top - (below ? 0 : spare), from.Y) - e, r = Math.Max(p.Right, from.X) + e, b = Math.Max(p.Bottom + (below ? spare : 0), from.Y) + e; var h = new WindowInteropHelper(this).EnsureHandle();
-            for (int i = 0; i < 2; i++) Native.SetWindowPos(h, (IntPtr)(-1), l, t, r - l, b - t, 0x0010); // 跨到不同缩放比例的屏幕时，第一次会被系统按比例改尺寸，再定一次
+            var box = new RECT { Left = l, Top = t, Right = r, Bottom = b }; bool same = _shown && IsVisible && box.Equals(_box0); _box0 = box; // 换分类时窗口本身不动，就别去碰它
+            if (!same) for (int i = 0; i < 2; i++) Native.SetWindowPos(h, (IntPtr)(-1), l, t, r - l, b - t, 0x0010); // 跨到不同缩放比例的屏幕时，第一次会被系统按比例改尺寸，再定一次
             var m = Monitor(_at).rcMonitor; Rect D(int x0, int y0, int x1, int y1) => new Rect((x0 - l) / _k, (y0 - t) / _k, (x1 - x0) / _k, (y1 - y0) / _k);
             _stage.Layout(D(p.Left, p.Top, p.Right, p.Bottom), new Point((from.X - l) / _k, (from.Y - t) / _k), D(m.Left, m.Top, m.Right, m.Bottom));
         }
